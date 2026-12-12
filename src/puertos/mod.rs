@@ -32,6 +32,7 @@ pub trait FormatoDeArchivos {
 
     fn leer_mapa(&self, texto: &str) -> Result<MapaDelNivel, String>;
     fn escribir_mapa(&self, mapa: &MapaDelNivel) -> Result<String, String>;
+    fn actualizar_mapa(&self, texto: &str, mapa: &MapaDelNivel) -> Result<Option<String>, String>;
 
     fn leer_contenido(&self, texto: &str) -> Result<ContenidoDelNivel, String>;
     fn escribir_contenido(&self, contenido: &ContenidoDelNivel) -> Result<String, String>;

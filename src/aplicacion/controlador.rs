@@ -268,6 +268,10 @@ impl ControladorDelIde {
         ruta_motor_local: Option<String>,
     ) -> Result<(), String> {
         let id_limpio = normalizar_id(id_nivel_inicial);
+        if self.archivos.existe(&unir_raiz(raiz, ARCHIVO_DE_PROYECTO))
+            || self.archivos.existe(&unir_raiz(raiz, &format!("niveles/{id_limpio}/nivel.json"))) {
+            return Err("Ya existe un proyecto o nivel en el destino. Elige otra carpeta.".into());
+        }
         self.archivos.crear_carpeta(raiz)?;
 
         let mut config = ConfiguracionDelProyecto::nuevo(titulo, &id_limpio);
@@ -357,6 +361,7 @@ impl ControladorDelIde {
             },
         );
 
+        self.servidor.detener()?;
         self.proyecto = Some(Proyecto {
             raiz: raiz.to_string(),
             configuracion: config,
@@ -414,6 +419,7 @@ impl ControladorDelIde {
         let minijuego_inicial = minijuegos.keys().next().cloned();
         let titulo = configuracion.titulo.clone();
 
+        self.servidor.detener()?;
         self.proyecto = Some(Proyecto {
             raiz: raiz.to_string(),
             configuracion,
@@ -518,7 +524,7 @@ impl ControladorDelIde {
         Ok(())
     }
 
-    /// Guarda todos los niveles modificados, los minijuegos y `proyecto.escenario.json`.
+    /// Guarda los niveles modificados y `proyecto.escenario.json`.
     pub fn guardar_todo(&mut self) -> Result<(), String> {
         let Some(proyecto) = &mut self.proyecto else {
             return Err("no hay ningún proyecto abierto".to_string());
@@ -530,27 +536,23 @@ impl ControladorDelIde {
             &self.formato.escribir_proyecto(&proyecto.configuracion)?,
         )?;
 
-        for nivel in proyecto.niveles.values_mut() {
-            let desc_txt = self.formato.escribir_descripcion_de_nivel(&nivel.descripcion)?;
-            let mapa_txt = self.formato.escribir_mapa(&nivel.mapa)?;
-            let cont_txt = self.formato.escribir_contenido(&nivel.contenido)?;
-
-            self.archivos
-                .escribir_texto(&unir_raiz(&raiz, &nivel.ruta_nivel_json), &desc_txt)?;
-            self.archivos
-                .escribir_texto(&unir_raiz(&raiz, &nivel.ruta_mapa()), &mapa_txt)?;
-            self.archivos
-                .escribir_texto(&unir_raiz(&raiz, &nivel.ruta_contenido()), &cont_txt)?;
+        for nivel in proyecto.niveles.values_mut().filter(|n| n.modificado) {
+            let ruta_mapa = unir_raiz(&raiz, &nivel.ruta_mapa());
+            let ruta_contenido = unir_raiz(&raiz, &nivel.ruta_contenido());
+            let original = self.archivos.leer_texto(&ruta_mapa)?;
+            let mapa = self.formato.actualizar_mapa(&original, &nivel.mapa)?;
+            let contenido = self.archivos.leer_texto(&ruta_contenido)?;
+            if self.formato.leer_contenido(&contenido)? != nivel.contenido {
+                let texto = self.formato.escribir_contenido(&nivel.contenido)?;
+                self.archivos.escribir_texto(&ruta_contenido, &texto)?;
+            }
+            if let Some(texto) = mapa {
+                self.archivos.escribir_texto(&ruta_mapa, &texto)?;
+            }
             nivel.modificado = false;
         }
 
-        for minijuego in proyecto.minijuegos.values() {
-            self.archivos.escribir_texto(
-                &unir_raiz(&raiz, &minijuego.ruta_relativa),
-                &minijuego.codigo_fuente,
-            )?;
-        }
-
+        // Los minijuegos se escriben al crearlos o editar su código.
         self.registrar_mensaje("Proyecto guardado correctamente.");
         Ok(())
     }
@@ -683,6 +685,7 @@ impl ControladorDelIde {
             nivel.mapa = anterior;
             nivel.modificado = true;
         }
+        self.elemento_seleccionado = None;
         self.validar_nivel_activo();
         true
     }
@@ -697,6 +700,7 @@ impl ControladorDelIde {
         if let Some(nivel) = self.nivel_activo_mut() {
             nivel.mapa = siguiente;
             nivel.modificado = true;
+            self.elemento_seleccionado = None;
         }
         self.validar_nivel_activo();
         true
@@ -813,8 +817,11 @@ impl ControladorDelIde {
             .raiz
             .clone();
 
-        self.archivos
-            .escribir_texto(&unir_raiz(&raiz, &ruta_relativa), &codigo)?;
+        let destino = unir_raiz(&raiz, &ruta_relativa);
+        if self.archivos.existe(&destino) || self.proyecto().is_some_and(|p| p.minijuegos.contains_key(&nombre_norm)) {
+            return Err(format!("Ya existe el minijuego {nombre_norm} o el archivo {ruta_relativa}."));
+        }
+        self.archivos.escribir_texto(&destino, &codigo)?;
 
         if let Some(proyecto) = &mut self.proyecto {
             proyecto
@@ -856,11 +863,12 @@ impl ControladorDelIde {
             .minijuegos
             .get_mut(&nombre)
             .ok_or_else(|| format!("minijuego \"{nombre}\" no encontrado"))?;
-        minijuego.codigo_fuente = nuevo_codigo;
         self.archivos.escribir_texto(
             &unir_raiz(&raiz, &minijuego.ruta_relativa),
-            &minijuego.codigo_fuente,
+            &nuevo_codigo,
         )?;
+        minijuego.codigo_fuente = nuevo_codigo;
+        self.validar_nivel_activo();
         self.registrar_mensaje(format!("Minijuego \"{nombre}\" guardado."));
         Ok(())
     }
@@ -917,6 +925,21 @@ impl ControladorDelIde {
         if let Some(nivel) = self.nivel_activo_mut() {
             nivel.assets_combinados = combinado.clone();
         }
+        // Recargar solo los manifiestos compartidos sin sustituir mapas en edición.
+        let actualizadas: Vec<_> = carpetas_assets.iter()
+            .map(|c| unir_ruta_relativa(&carpeta_nivel, c)).collect();
+        let afectados: Vec<_> = self.proyecto().unwrap().niveles.values()
+            .filter(|n| Some(n.id.as_str()) != self.id_nivel_activo())
+            .filter(|n| n.descripcion.assets.iter().any(|c|
+                actualizadas.contains(&unir_ruta_relativa(&n.carpeta_relativa(), c))))
+            .map(|n| (n.id.clone(), n.carpeta_relativa(), n.descripcion.assets.clone()))
+            .collect();
+        for (id, carpeta, rutas) in afectados {
+            let assets = self.leer_assets(&raiz, &carpeta, &rutas);
+            if let Some(nivel) = self.proyecto_mut().and_then(|p| p.niveles.get_mut(&id)) {
+                nivel.assets_combinados = assets;
+            }
+        }
         acumulado.manifiesto = combinado;
         self.validar_nivel_activo();
         self.registrar_mensaje(format!(
@@ -968,13 +991,13 @@ impl ControladorDelIde {
             .clone()
             .unwrap_or_else(|| proyecto.configuracion.nivel_inicial.clone());
 
-        let import_motor = if proyecto.configuracion.ruta_motor_local.is_some() {
-            "/@motor/dist/index.js"
-        } else {
-            "@pardalis/escenario-engine"
+        let (html_inicio, script_host) = match super::host_web::html_propio(self.archivos.as_ref(), &proyecto.raiz) {
+            Some(html) => (html.replace("./juego.ts", "/__host_prueba.js"), super::host_web::script_propio(self.archivos.as_ref(), proyecto)?),
+            None => (
+                generar_index_html(&proyecto.configuracion.titulo, "/__host_prueba.js"),
+                generar_script_host(proyecto, "@pardalis/escenario-engine", true),
+            ),
         };
-        let script_host = generar_script_host(proyecto, import_motor, false);
-        let html_inicio = generar_index_html(&proyecto.configuracion.titulo, "/__host_prueba.js");
 
         let config_servidor = ConfiguracionDeServidor {
             carpeta_proyecto: proyecto.raiz.clone(),
@@ -1076,14 +1099,12 @@ impl ControladorDelIde {
                 // Detectar archivos de minijuegos (como `tortilleria.ts` en `escenario-engine/ejemplo`).
                 let abs = unir_raiz(raiz, ruta);
                 if let Ok(texto) = self.archivos.leer_texto(&abs) {
-                    if texto.contains("Minijuego") {
-                        let base = ruta
-                            .rsplit('/')
-                            .next()
-                            .unwrap_or("minijuego")
-                            .trim_end_matches(".ts");
-                        let nombre = normalizar_nombre_de_minijuego(base);
-                        minijuegos.insert(nombre, ruta.clone());
+                    for linea in texto.lines() {
+                        let Some(declaracion) = linea.trim().strip_prefix("export const ") else { continue };
+                        let Some((nombre, tipo)) = declaracion.split_once(':') else { continue };
+                        if tipo.split('=').next().map(str::trim) == Some("Minijuego") {
+                            minijuegos.insert(nombre.trim().to_string(), ruta.clone());
+                        }
                     }
                 }
             }
@@ -1137,18 +1158,7 @@ impl ControladorDelIde {
             .formato
             .leer_contenido(&self.archivos.leer_texto(&unir_raiz(raiz, &ruta_contenido))?)?;
 
-        let mut assets_combinados = ManifiestoDeAssets::default();
-        for carpeta_assets in &descripcion.assets {
-            let resuelta = unir_ruta_relativa(&carpeta_nivel, carpeta_assets);
-            let ruta_manifiesto = unir_raiz(raiz, &unir_ruta_relativa(&resuelta, "assets.json"));
-            if let Ok(texto) = self.archivos.leer_texto(&ruta_manifiesto) {
-                if let Ok(manifiesto) = self.formato.leer_manifiesto(&texto) {
-                    for (clave, entrada) in manifiesto.entradas {
-                        assets_combinados.entradas.entry(clave).or_insert(entrada);
-                    }
-                }
-            }
-        }
+        let assets_combinados = self.leer_assets(raiz, &carpeta_nivel, &descripcion.assets);
 
         Ok(NivelAbierto {
             id: id.to_string(),
@@ -1159,6 +1169,23 @@ impl ControladorDelIde {
             assets_combinados,
             modificado: false,
         })
+    }
+
+    fn leer_assets(&self, raiz: &str, carpeta_nivel: &str, carpetas: &[String]) -> ManifiestoDeAssets {
+        let mut assets_combinados = ManifiestoDeAssets::default();
+        for carpeta_assets in carpetas {
+            let resuelta = unir_ruta_relativa(carpeta_nivel, carpeta_assets);
+            let ruta_manifiesto = unir_raiz(raiz, &unir_ruta_relativa(&resuelta, "assets.json"));
+            if let Ok(texto) = self.archivos.leer_texto(&ruta_manifiesto) {
+                if let Ok(manifiesto) = self.formato.leer_manifiesto(&texto) {
+                    for (clave, entrada) in manifiesto.entradas {
+                        assets_combinados.entradas.entry(clave).or_insert(entrada);
+                    }
+                }
+            }
+        }
+
+        assets_combinados
     }
 
     pub(super) fn generar_y_guardar_manifiesto(

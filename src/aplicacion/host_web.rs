@@ -226,7 +226,8 @@ pub fn generar_package_json_publicacion(proyecto: &Proyecto) -> String {
     "build": "bun build ./juego.ts --outdir ./dist --target browser --minify"
   }},
   "dependencies": {{
-    "@pardalis/escenario-engine": "github:PardalisEdu/escenario-engine"
+    "@pardalis/escenario-engine": "github:PardalisEdu/escenario-engine#c928af134724edd531c09737a92b7dd239869d11",
+    "three": "^0.187.0"
   }},
   "trustedDependencies": [
     "@pardalis/escenario-engine"
@@ -275,9 +276,7 @@ fn escapar_html(texto: &str) -> String {
 }
 
 fn escapar_clave_js(clave: &str) -> String {
-    if clave
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || c == '_')
+    if clave.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
         && clave
             .chars()
             .next()
@@ -307,4 +306,61 @@ fn normalizar_slug(texto: &str) -> String {
     } else {
         limpio.to_string()
     }
+}
+
+pub const COMPILADOR: &str = include_str!("compilar.js");
+
+/// Convención de Escenario Uno. Conserva el HTML y sus hojas de estilo.
+pub fn html_propio(
+    archivos: &dyn crate::puertos::RepositorioDeArchivos,
+    raiz: &str,
+) -> Option<String> {
+    let html = archivos.leer_texto(&format!("{raiz}/index.html")).ok()?;
+    (html.contains("src=\"./juego.ts\"") && archivos.existe(&format!("{raiz}/juego.ts")))
+        .then_some(html)
+}
+
+/// Extiende el registro de Escenario Uno solo en la entrada de prueba o publicación.
+/// El juego conserva sus rutas, configuraciones y minijuegos personalizados.
+pub fn script_propio(
+    archivos: &dyn crate::puertos::RepositorioDeArchivos,
+    proyecto: &Proyecto,
+) -> Result<String, String> {
+    let mut juego = archivos.leer_texto(&format!("{}/juego.ts", proyecto.raiz))?;
+    let marca = "\nconst NIVEL_INICIAL =";
+    if !juego.contains("import { MINIJUEGOS } from './minijuegos/todos.ts';")
+        || !juego.contains("const NIVELES = {")
+    {
+        return Ok(juego);
+    }
+    let Some(posicion) = juego.find(marca) else {
+        return Ok(juego);
+    };
+    let literal = |s: &str| {
+        format!(
+            "'{}'",
+            s.replace('\\', "\\\\")
+                .replace('\'', "\\'")
+                .replace('\r', "\\r")
+                .replace('\n', "\\n")
+        )
+    };
+    let mut registro = String::new();
+    for (id, ruta) in &proyecto.configuracion.niveles {
+        let clave = literal(id);
+        let url = literal(&format!("./{}", ruta.trim_start_matches("./")));
+        registro.push_str(&format!(
+            "\nif (!Object.hasOwn(NIVELES, {clave})) Object.assign(NIVELES, {{[{clave}]: {url}}});"
+        ));
+    }
+    for (i, mini) in proyecto.minijuegos.values().enumerate() {
+        let clave = literal(&mini.nombre);
+        let ruta = literal(&format!(
+            "./{}",
+            mini.ruta_relativa.trim_start_matches("./")
+        ));
+        registro.push_str(&format!("\nimport * as __ideMini{i} from {ruta};\nif (!Object.hasOwn(MINIJUEGOS, {clave})) Object.assign(MINIJUEGOS, {{[{clave}]: __ideMini{i}[{clave}]}});"));
+    }
+    juego.insert_str(posicion, &registro);
+    Ok(juego)
 }

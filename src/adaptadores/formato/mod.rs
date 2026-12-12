@@ -4,6 +4,7 @@
 
 pub mod contenido_json;
 pub mod mapa_tmj;
+mod actualizar_mapa;
 pub mod valor_json;
 
 use std::collections::BTreeMap;
@@ -120,6 +121,10 @@ impl FormatoDeArchivos for FormatoJsonDeEscenario {
 
     fn escribir_mapa(&self, mapa: &MapaDelNivel) -> Result<String, String> {
         mapa_tmj::escribir_mapa_tmj(mapa)
+    }
+
+    fn actualizar_mapa(&self, texto: &str, mapa: &MapaDelNivel) -> Result<Option<String>, String> {
+        actualizar_mapa::actualizar(texto, mapa)
     }
 
     fn leer_contenido(&self, texto: &str) -> Result<ContenidoDelNivel, String> {

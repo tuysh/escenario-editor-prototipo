@@ -3,6 +3,8 @@
 //! - Apertura del navegador del sistema (`NavegadorDelSistema`).
 //! - Lectura liviana de memoria RAM usada (`MonitorDeMemoriaDelSistema`).
 
+pub mod motor;
+
 use std::process::Command;
 
 use crate::puertos::{
@@ -20,7 +22,8 @@ impl EjecutorDeComandos for EjecutorDelSistema {
         argumentos: &[String],
         carpeta_trabajo: &str,
     ) -> Result<SalidaDeComando, String> {
-        let salida = Command::new(programa)
+        let binario = if programa == "bun" { motor::bun()? } else { programa.into() };
+        let salida = Command::new(binario)
             .args(argumentos)
             .current_dir(carpeta_trabajo)
             .output()

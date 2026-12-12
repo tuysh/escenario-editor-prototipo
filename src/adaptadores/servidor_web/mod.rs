@@ -1,13 +1,14 @@
 //! Servidor HTTP/1.1 ultraliviano en Rust puro (`std::net::TcpListener`) para probar el juego.
 //!
-//! No usa Tokio ni frameworks pesados: consume solo unos pocos kilobytes de RAM,
-//! bloquea cualquier ruta con `..` y sirve archivos del proyecto y del motor local.
+//! Conserva el JavaScript compilado durante la prueba y transmite los recursos desde disco.
 
+use crate::adaptadores::sistema::motor;
+use crate::aplicacion::host_web::COMPILADOR;
 use std::fs;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Component, Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
@@ -36,7 +37,10 @@ impl Drop for ServidorWebLigero {
 }
 
 impl ServidorDePrueba for ServidorWebLigero {
-    fn iniciar(&mut self, configuracion: ConfiguracionDeServidor) -> Result<EstadoDelServidor, String> {
+    fn iniciar(
+        &mut self,
+        configuracion: ConfiguracionDeServidor,
+    ) -> Result<EstadoDelServidor, String> {
         self.detener()?;
 
         let direccion = format!("127.0.0.1:{}", configuracion.puerto_preferido);
@@ -50,11 +54,19 @@ impl ServidorDePrueba for ServidorWebLigero {
             .set_nonblocking(true)
             .map_err(|e| format!("no se pudo configurar el socket sin bloqueo: {e}"))?;
 
-        let script_compilado = intentar_compilar_host_con_bun(&configuracion)
-            .unwrap_or_else(|| configuracion.script_host.clone());
+        let script_compilado = if configuracion.carpeta_motor_local.is_some() {
+            compilar(&configuracion)?
+        } else if configuracion.script_host.is_empty()
+            || configuracion
+                .script_host
+                .contains("@pardalis/escenario-engine")
+        {
+            return Err("En Recursos y publicación, elige o descarga el motor y guarda su ruta antes de probar.".into());
+        } else {
+            configuracion.script_host
+        };
 
         let raiz_proyecto = PathBuf::from(&configuracion.carpeta_proyecto);
-        let raiz_motor = configuracion.carpeta_motor_local.as_ref().map(PathBuf::from);
         let html_inicio = configuracion.html_inicio;
         let bandera = Arc::new(AtomicBool::new(false));
         let bandera_hilo = Arc::clone(&bandera);
@@ -66,11 +78,11 @@ impl ServidorDePrueba for ServidorWebLigero {
                     match listener.accept() {
                         Ok((mut flujo, _)) => {
                             let _ = flujo.set_nonblocking(false);
+                            let _ = flujo.set_write_timeout(Some(Duration::from_secs(2)));
                             let _ = flujo.set_read_timeout(Some(Duration::from_secs(2)));
                             atender_peticion(
                                 &mut flujo,
                                 &raiz_proyecto,
-                                raiz_motor.as_deref(),
                                 &html_inicio,
                                 &script_compilado,
                             );
@@ -110,44 +122,35 @@ impl ServidorDePrueba for ServidorWebLigero {
     }
 }
 
-/// Si `bun` está disponible y el proyecto apunta a un motor local, empaqueta el host en memoria
-/// una sola vez para que el navegador resuelva `three`, `zod` y los minijuegos TypeScript sin
-/// mantener un proceso Node/Bun en RAM.
-fn intentar_compilar_host_con_bun(config: &ConfiguracionDeServidor) -> Option<String> {
-    let ruta_motor = config.carpeta_motor_local.as_ref()?;
-    let entrada_motor = Path::new(ruta_motor).join("src/index.ts");
-    if !entrada_motor.exists() {
-        return None;
-    }
-
-    let script_con_motor = config.script_host.replace(
-        "/@motor/dist/index.js",
-        &entrada_motor.to_string_lossy().replace('\\', "/"),
-    );
-
-    let archivo_temporal = Path::new(&config.carpeta_proyecto).join(".escenario_host_tmp.ts");
-    fs::write(&archivo_temporal, script_con_motor).ok()?;
-
-    let salida = Command::new("bun")
-        .args(["build", ".escenario_host_tmp.ts", "--target=browser"])
+fn compilar(config: &ConfiguracionDeServidor) -> Result<String, String> {
+    let ruta = motor::validar(config.carpeta_motor_local.as_deref().unwrap_or_default())?;
+    let mut proceso = Command::new(motor::bun()?)
+        .args(["-e", COMPILADOR, &ruta])
         .current_dir(&config.carpeta_proyecto)
-        .output()
-        .ok();
-
-    let _ = fs::remove_file(&archivo_temporal);
-
-    let salida = salida?;
-    if salida.status.success() {
-        String::from_utf8(salida.stdout).ok()
-    } else {
-        None
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("No se pudo ejecutar Bun: {e}"))?;
+    let escritura = proceso
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(config.script_host.as_bytes());
+    let salida = proceso.wait_with_output().map_err(|e| e.to_string())?;
+    if !salida.status.success() {
+        return Err(format!(
+            "No se pudo compilar. Comprueba las dependencias del motor.\n{}",
+            String::from_utf8_lossy(&salida.stderr)
+        ));
     }
+    escritura.map_err(|e| e.to_string())?;
+    String::from_utf8(salida.stdout).map_err(|e| e.to_string())
 }
 
 fn atender_peticion(
     flujo: &mut TcpStream,
     raiz_proyecto: &Path,
-    raiz_motor: Option<&Path>,
     html_inicio: &str,
     script_host: &str,
 ) {
@@ -168,7 +171,13 @@ fn atender_peticion(
     let ruta_cruda = partes.next().unwrap_or("/");
 
     if metodo != "GET" && metodo != "HEAD" {
-        responder(flujo, "405 Method Not Allowed", "text/plain; charset=utf-8", b"Solo GET", metodo == "HEAD");
+        responder(
+            flujo,
+            "405 Method Not Allowed",
+            "text/plain; charset=utf-8",
+            b"Solo GET",
+            metodo == "HEAD",
+        );
         return;
     }
 
@@ -197,35 +206,46 @@ fn atender_peticion(
         return;
     }
 
-    let (base, relativa) = if let Some(resto) = ruta_decodificada.strip_prefix("/@motor/") {
-        match raiz_motor {
-            Some(motor) => (motor, resto),
-            None => {
-                responder(flujo, "404 Not Found", "text/plain; charset=utf-8", b"Motor local no configurado", metodo == "HEAD");
-                return;
-            }
-        }
-    } else {
-        (raiz_proyecto, ruta_decodificada.trim_start_matches('/'))
-    };
-
-    let Some(archivo) = resolver_ruta_segura(base, relativa) else {
-        responder(flujo, "400 Bad Request", "text/plain; charset=utf-8", b"Ruta no permitida", metodo == "HEAD");
+    let relativa = ruta_decodificada.trim_start_matches('/');
+    let Some(archivo) = resolver_ruta_segura(raiz_proyecto, relativa) else {
+        responder(
+            flujo,
+            "400 Bad Request",
+            "text/plain",
+            b"Ruta no permitida",
+            metodo == "HEAD",
+        );
         return;
     };
 
-    match fs::read(&archivo) {
-        Ok(bytes) => {
+    // Transmitir audio y vídeo con memoria acotada, incluso para archivos grandes.
+    let recurso = fs::File::open(&archivo).and_then(|f| Ok((f.metadata()?, f)));
+    if let Ok((meta, mut fichero)) = recurso {
+        if meta.is_file() {
             let mime = tipo_mime_por_extension(&archivo);
-            responder(flujo, "200 OK", mime, &bytes, metodo == "HEAD");
-        }
-        Err(_) => {
-            responder(flujo, "404 Not Found", "text/plain; charset=utf-8", b"No encontrado", metodo == "HEAD");
+            let cabecera = format!("HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n", meta.len());
+            if flujo.write_all(cabecera.as_bytes()).is_ok() && metodo == "GET" {
+                let _ = std::io::copy(&mut fichero, flujo);
+            }
+            return;
         }
     }
+    responder(
+        flujo,
+        "404 Not Found",
+        "text/plain",
+        b"No encontrado",
+        metodo == "HEAD",
+    );
 }
 
-fn responder(flujo: &mut TcpStream, estado: &str, tipo_contenido: &str, cuerpo: &[u8], solo_cabecera: bool) {
+fn responder(
+    flujo: &mut TcpStream,
+    estado: &str,
+    tipo_contenido: &str,
+    cuerpo: &[u8],
+    solo_cabecera: bool,
+) {
     let cabecera = format!(
         "HTTP/1.1 {estado}\r\nContent-Type: {tipo_contenido}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
         cuerpo.len()
@@ -246,6 +266,14 @@ fn resolver_ruta_segura(base: &Path, relativa: &str) -> Option<PathBuf> {
             Component::ParentDir | Component::RootDir | Component::Prefix(_) => return None,
         }
     }
+    if salida.exists()
+        && !salida
+            .canonicalize()
+            .ok()?
+            .starts_with(base.canonicalize().ok()?)
+    {
+        return None;
+    }
     Some(salida)
 }
 
@@ -257,12 +285,12 @@ fn tipo_mime_por_extension(ruta: &Path) -> &'static str {
         .to_ascii_lowercase()
         .as_str()
     {
+        "css" => "text/css; charset=utf-8",
         "html" | "htm" => "text/html; charset=utf-8",
         "js" | "mjs" => "application/javascript; charset=utf-8",
         "ts" => "application/javascript; charset=utf-8",
         "json" | "tmj" => "application/json; charset=utf-8",
         "svg" => "image/svg+xml",
-        "css" => "text/css; charset=utf-8",
         "mp3" => "audio/mpeg",
         "ogg" => "audio/ogg",
         "wav" => "audio/wav",

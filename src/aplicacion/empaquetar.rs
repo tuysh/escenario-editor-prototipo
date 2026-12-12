@@ -72,6 +72,11 @@ pub fn empaquetar_para_publicar(
         return Ok(reporte);
     }
 
+    if opciones.carpeta_salida.trim_end_matches('/') == proyecto.raiz.trim_end_matches('/') {
+        return Err("Elige una carpeta de publicación distinta del proyecto.".into());
+    }
+    let html_propio = super::host_web::html_propio(archivos, &proyecto.raiz);
+
     // 2. Crear carpeta de salida y copiar niveles + carpetas de assets compartidas.
     archivos.crear_carpeta(&opciones.carpeta_salida)?;
 
@@ -85,10 +90,22 @@ pub fn empaquetar_para_publicar(
         }
     }
 
+    if html_propio.is_some() {
+        for carpeta in ["interfaz", "minijuegos"] {
+            if archivos.existe(&unir_con_raiz(&proyecto.raiz, carpeta)) {
+                carpetas_a_copiar.insert(carpeta.to_string());
+            }
+        }
+    }
+
     let mut rutas_ya_escritas: BTreeSet<String> = BTreeSet::new();
 
     // Escribir primero el estado actual en memoria de los niveles (nivel.json, mapa.tmj, contenido.json).
     for nivel in proyecto.niveles.values() {
+        // Conservar campos de Tiled y del motor que el editor aún no representa.
+        if !nivel.modificado && nivel.carpeta_relativa() != "." {
+            continue;
+        }
         let texto_desc = formato.escribir_descripcion_de_nivel(&nivel.descripcion)?;
         escribir_archivo_en_paquete(
             archivos,
@@ -147,6 +164,9 @@ pub fn empaquetar_para_publicar(
 
     // 3. Escribir minijuegos del proyecto.
     for minijuego in proyecto.minijuegos.values() {
+        if rutas_ya_escritas.contains(&minijuego.ruta_relativa) {
+            continue;
+        }
         escribir_archivo_en_paquete(
             archivos,
             &opciones.carpeta_salida,
@@ -159,7 +179,18 @@ pub fn empaquetar_para_publicar(
 
     // 4. Generar archivos web del host.
     let import_motor = "@pardalis/escenario-engine";
-    let script_host = generar_script_host(proyecto, import_motor, true);
+    let script_host = if html_propio.is_some() {
+        let motor_ts = unir_con_raiz(&proyecto.raiz, "motor.ts");
+        if archivos.existe(&motor_ts) {
+            escribir_archivo_en_paquete(
+                archivos, &opciones.carpeta_salida, "motor.ts", &archivos.leer_bytes(&motor_ts)?,
+                &mut rutas_ya_escritas, &mut reporte,
+            )?;
+        }
+        super::host_web::script_propio(archivos, proyecto)?
+    } else {
+        generar_script_host(proyecto, import_motor, true)
+    };
     let package_json = generar_package_json_publicacion(proyecto);
     let servidor_bun = generar_servidor_bun_publicacion();
 
@@ -192,19 +223,11 @@ pub fn empaquetar_para_publicar(
     let mut ruta_script_html = "./juego.ts".to_string();
     if opciones.intentar_compilar_bundle_estatico {
         if let Some(ruta_motor) = &proyecto.configuracion.ruta_motor_local {
-            let entrada_motor = format!("{}/src/index.ts", ruta_motor.trim_end_matches('/'));
-            let script_local = generar_script_host(proyecto, &entrada_motor, true);
-            let ruta_temporal = unir_con_raiz(&opciones.carpeta_salida, "_entrada_bundle.ts");
-            archivos.escribir_texto(&ruta_temporal, &script_local)?;
-
             let args = vec![
-                "build".to_string(),
-                "_entrada_bundle.ts".to_string(),
-                "--outfile".to_string(),
+                "-e".to_string(),
+                super::host_web::COMPILADOR.to_string(),
+                ruta_motor.clone(),
                 "dist/juego.js".to_string(),
-                "--target".to_string(),
-                "browser".to_string(),
-                "--minify".to_string(),
             ];
             match comandos.ejecutar("bun", &args, &opciones.carpeta_salida) {
                 Ok(salida) if salida.codigo_salida == 0 => {
@@ -231,7 +254,10 @@ pub fn empaquetar_para_publicar(
         }
     }
 
-    let index_html = generar_index_html(&proyecto.configuracion.titulo, &ruta_script_html);
+    let index_html = match html_propio {
+        Some(html) => html.replace("./juego.ts", &ruta_script_html),
+        None => generar_index_html(&proyecto.configuracion.titulo, &ruta_script_html),
+    };
     escribir_archivo_en_paquete(
         archivos,
         &opciones.carpeta_salida,

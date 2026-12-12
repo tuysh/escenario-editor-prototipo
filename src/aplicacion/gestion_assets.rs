@@ -64,6 +64,9 @@ impl ControladorDelIde {
         };
 
         let ruta_destino = unir_raiz(&raiz, &format!("{carpeta_destino}/{subcarpeta}/{nombre_archivo}"));
+        if self.archivos.existe(&ruta_destino) {
+            return Err(format!("Ya existe el archivo {ruta_destino}. Elige otro nombre."));
+        }
         self.archivos.escribir_bytes(&ruta_destino, &bytes)?;
 
         if en_carpeta_comun && !descripcion.assets.iter().any(|a| a == "../comun") {
@@ -124,6 +127,9 @@ impl ControladorDelIde {
         };
 
         let ruta_destino = unir_raiz(&raiz, &format!("{carpeta_destino}/img/{clave}.svg"));
+        if self.archivos.existe(&ruta_destino) {
+            return Err(format!("Ya existe el archivo {ruta_destino}. Elige otro nombre."));
+        }
         self.archivos.escribir_texto(&ruta_destino, &svg)?;
 
         if en_carpeta_comun && !descripcion.assets.iter().any(|a| a == "../comun") {

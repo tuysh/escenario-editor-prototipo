@@ -225,8 +225,8 @@ pub fn escribir_mapa_tmj(mapa: &MapaDelNivel) -> Result<String, String> {
             "image": suelo.imagen,
             "opacity": 1,
             "visible": true,
-            "x": suelo.desplazamiento.x,
-            "y": suelo.desplazamiento.y,
+            "x": 0, "offsetx": suelo.desplazamiento.x,
+            "y": 0, "offsety": suelo.desplazamiento.y,
         });
         if !props.is_empty() {
             capa["properties"] = Value::Array(props);
