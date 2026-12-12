@@ -3,6 +3,25 @@
 IDE visual liviano escrito en **Rust + GTK4** con **arquitectura hexagonal** para diseñar,
 configurar, probar y empaquetar niveles y minijuegos de [`escenario-engine`](https://github.com/PardalisEdu/escenario-engine) (Pardalis 3.0).
 
+## Primer inicio
+
+El paquete de Linux x86_64 necesita GTK 4.12 o posterior y glibc 2.39 o posterior.
+Extrae la carpeta completa y ejecuta `./escenario-editor`. Conserva `bun` junto al editor.
+Se incluye Bun 1.4.5. Si falta, el editor busca en el PATH y en `~/.bun/bin`.
+
+1. Crea un proyecto o abre la carpeta del juego que contiene `niveles/`. Para Escenario Uno selecciona la raíz del repositorio.
+2. En **Nuevo proyecto** o **Recursos y publicación** (Alt+4), elige una opción.
+   - **Descargar motor** obtiene de GitHub la revisión `c928af1` de escenario-engine 3.0.0-alfa.0, comprueba SHA-256 e instala las dependencias de ejecución. La primera descarga requiere conexión. Las siguientes reutilizan la copia en la carpeta de configuración del usuario, dentro de `escenario-editor/motores/`.
+   - **Examinar** permite elegir una copia local con `package.json` y `src/index.ts`. Si acabas de clonar el motor, pulsa **Instalar dependencias**. Esta acción usa el archivo de bloqueo y omite los scripts de instalación.
+3. Pulsa **Crear y abrir proyecto** o **Guardar ruta del motor**. El editor guarda la ruta absoluta en `proyecto.escenario.json`. Si cambias de equipo, vuelve a seleccionar la carpeta.
+4. Pulsa **F5** para probar el nivel. El editor guarda los cambios y compila con Bun. El juego se abre en tu navegador y **Detener** cierra el servidor local.
+5. Para publicar, elige una carpeta vacía fuera del proyecto y marca **Compilar bundle estático**. Comprueba que el informe indique que se compiló y que exista `dist/juego.js`.
+
+El editor reconoce los minijuegos declarados con `export const Nombre: Minijuego = ...`.
+Para proyectos con la estructura de Escenario Uno conserva el HTML que carga `src="./juego.ts"`,
+`motor.ts`, `interfaz/` y `minijuegos/`. Al probar y publicar, el IDE añade los niveles y minijuegos del proyecto a los registros de Escenario Uno sin modificar el juego original. Para ejecutar el código fuente por separado, actualiza también los registros de `juego.ts` y `minijuegos/todos.ts`.
+La revisión descargada por el editor puede diferir de la que declara el juego en su propio `package.json`.
+
 ## Qué incluye este prototipo
 
 - **Ventana de Bienvenida y Proyectos Recientes:**
@@ -28,7 +47,9 @@ configurar, probar y empaquetar niveles y minijuegos de [`escenario-engine`](htt
 
 ## Diseño para bajo consumo de RAM
 
-- **GTK4 nativo** en lugar de Electron o WebView embebido (el juego se prueba en el navegador del sistema a través de un servidor HTTP local de pocos KB).
+- En Linux GTK usa Cairo por defecto para evitar cargar controladores 3D en el editor. Para preferir aceleración gráfica, inicia con `GSK_RENDERER=gl ./escenario-editor`.
+- Bun termina después de compilar. El servidor mantiene el JavaScript minificado y transmite los recursos desde disco. La cuadrícula de publicación libera las miniaturas al ocultarse.
+- El indicador mide la memoria residente del proceso del editor en Linux. El navegador y los procesos temporales se contabilizan aparte.
 - **Sin runtimes asíncronos pesados** (solo `std::net` y `std::thread`).
 - **Dibujo vectorial directo en Cairo** bajo demanda (`queue_draw()`), sin bitmaps descomprimidos permanentes.
 - **Historial de deshacer/rehacer acotado** (máximo 40 pasos) y consola acotada (200 líneas).
@@ -85,11 +106,14 @@ También puedes abrir directamente los niveles de ejemplo de `escenario-engine`:
 cargo run -- ../PardalisEdu/escenario-engine/ejemplo
 ```
 
-## Interfaz inspirada en IntelliJ IDEA + Codely Theme
+## Interfaz y atajos
 
-- Layout estilo **IntelliJ IDEA New UI**: barra superior con *Run Widget* (`▶ Probar`, `🐞 Depurar`, `■`), rieles laterales colapsables (*Tool Window Stripes*), paneles redimensionables (`Paned`), pestañas de editor con subrayado Codely (`#83a598`), atajos de teclado (`Ctrl+S`, `Ctrl+Z`, `Alt+1..4`, `Alt+6`, `F5`) y medidor de RAM en la barra de estado.
-- **Tema Codely** (`Codely`, `Codely Dark` y `Codely Blue` intercambiables desde la barra de estado con cero impacto en RAM).
-- **Fuente predeterminada:** `JetBrains Mono` (con respaldo automático a fuente monoespaciada del sistema si no está instalada).
+- **Mapa** (Alt+1) ajusta la vista al abrir un nivel. Usa la rueda para ampliar y **Ajustar** para volver a ver el mapa completo.
+- En el **Inspector** puedes buscar por nombre o tipo, seleccionar un objeto y volver a la lista. Los botones **Paleta** e **Inspector** permiten ocultar estos paneles.
+- **Contenido** (Alt+2) y **Minijuegos** (Alt+3) muestran números de línea en el editor de código. Usa **Aplicar JSON** o el botón **Guardar** del minijuego para confirmar cambios.
+- **Recursos y publicación** (Alt+4) incluye filtros, configuración del motor y exportación. La búsqueda abarca todo el catálogo. Se muestran hasta 12 miniaturas en la paleta y 24 en la pestaña de recursos por página.
+- **Validar** abre la consola. Puedes alternarla con Alt+6 o pulsando el contador de avisos en la barra de estado.
+- Pulsa el nombre del tema en la barra inferior para cambiar entre Codely, Codely Dark y Codely Blue.
 
 ## Requisitos de GTK4 y fuente por plataforma
 

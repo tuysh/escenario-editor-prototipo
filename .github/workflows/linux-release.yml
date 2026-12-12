@@ -43,10 +43,17 @@ jobs:
       - name: Compilar binario optimizado (release)
         run: cargo build --release
 
+      - name: Preparar Bun para la distribución portátil
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+
       - name: Empaquetar binario y checksums para Linux
         run: |
           mkdir -p dist/escenario-editor-linux-x86_64
           cp target/release/escenario-editor dist/escenario-editor-linux-x86_64/escenario-editor
+          install -m 755 "$(command -v bun)" dist/escenario-editor-linux-x86_64/bun
+          curl -fsSL https://raw.githubusercontent.com/oven-sh/bun/bun-v1.4.5/LICENSE.md -o dist/escenario-editor-linux-x86_64/LICENSE-bun.md
           cp README.md dist/escenario-editor-linux-x86_64/README.md
           chmod +x dist/escenario-editor-linux-x86_64/escenario-editor
 
