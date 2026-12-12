@@ -1,0 +1,113 @@
+name: Compilar y publicar (Linux)
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  linux:
+    name: Linux x86_64 (GTK4)
+    runs-on: ubuntu-24.04
+
+    steps:
+      - name: Descargar repositorio
+        uses: actions/checkout@v4
+
+      - name: Instalar dependencias de GTK4
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libgtk-4-dev pkg-config
+
+      - name: Instalar Rust estable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Caché de dependencias de Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Probar núcleo hexagonal sin interfaz (sin GTK)
+        run: cargo test --no-default-features
+
+      - name: Probar aplicación completa (con GTK4)
+        run: cargo test
+
+      - name: Compilar binario optimizado (release)
+        run: cargo build --release
+
+      - name: Empaquetar binario y checksums para Linux
+        run: |
+          mkdir -p dist/escenario-editor-linux-x86_64
+          cp target/release/escenario-editor dist/escenario-editor-linux-x86_64/escenario-editor
+          cp README.md dist/escenario-editor-linux-x86_64/README.md
+          chmod +x dist/escenario-editor-linux-x86_64/escenario-editor
+
+          tar -C dist -czf dist/escenario-editor-linux-x86_64.tar.gz escenario-editor-linux-x86_64
+          (cd dist && sha256sum escenario-editor-linux-x86_64.tar.gz > SHA256SUMS.txt)
+          ls -lh dist/escenario-editor-linux-x86_64/escenario-editor dist/escenario-editor-linux-x86_64.tar.gz
+
+      - name: Subir artefacto de compilación
+        uses: actions/upload-artifact@v4
+        with:
+          name: escenario-editor-linux-x86_64-${{ github.run_number }}
+          path: |
+            dist/escenario-editor-linux-x86_64.tar.gz
+            dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Publicar compilación en GitHub Releases
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          SHORT_SHA="${GITHUB_SHA::7}"
+          EXTRA_ARGS=()
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            TAG="${GITHUB_REF_NAME}"
+            TITULO="Escenario Editor ${TAG} (Linux)"
+          else
+            TAG="build-${GITHUB_RUN_NUMBER}-${SHORT_SHA}"
+            TITULO="Compilación #${GITHUB_RUN_NUMBER} (${SHORT_SHA}) — Linux"
+            EXTRA_ARGS+=(--prerelease)
+          fi
+
+          TAMANO="$(du -h target/release/escenario-editor | cut -f1)"
+          NOTAS=$(cat <<EOF
+          Compilación automática de **escenario-editor** para **Linux x86_64 (GTK4)**.
+
+          - **Commit:** \`${GITHUB_SHA}\`
+          - **Ejecución:** #${GITHUB_RUN_NUMBER}
+          - **Tamaño del binario:** ${TAMANO}
+          - **Requisito en tiempo de ejecución:** GTK4 (\`sudo apt install libgtk-4-1\` en Ubuntu/Debian)
+
+          ### Uso rápido
+          \`\`\`bash
+          tar -xzf escenario-editor-linux-x86_64.tar.gz
+          cd escenario-editor-linux-x86_64
+          ./escenario-editor
+          \`\`\`
+          EOF
+          )
+
+          if gh release view "${TAG}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" \
+              dist/escenario-editor-linux-x86_64.tar.gz \
+              dist/SHA256SUMS.txt \
+              --clobber
+          else
+            gh release create "${TAG}" \
+              dist/escenario-editor-linux-x86_64.tar.gz \
+              dist/SHA256SUMS.txt \
+              --target "${GITHUB_SHA}" \
+              --title "${TITULO}" \
+              --notes "${NOTAS}" \
+              "${EXTRA_ARGS[@]}"
+          fi
