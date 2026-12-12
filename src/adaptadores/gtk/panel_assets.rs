@@ -32,6 +32,7 @@ use crate::dominio::svg_mini::{analizar_svg, EscenaSvg};
 pub struct VistaDeAssetsYPublicacion {
     pub contenedor: GtkBox,
     flow_assets: FlowBox,
+    paginas: Rc<super::paginador::Paginador>,
     buscador: SearchEntry,
     categoria_activa: Rc<Cell<CategoriaDeAsset>>,
     botones_categoria: Vec<(CategoriaDeAsset, Button)>,
@@ -47,6 +48,7 @@ pub struct VistaDeAssetsYPublicacion {
     btn_asignar_sel: Button,
     btn_eliminar_asset: Button,
     entrada_motor: Entry,
+    ultimo_motor: RefCell<Option<(String, Option<String>)>>,
     entrada_salida: Entry,
     vista_reporte: TextView,
     ctrl_ref: Rc<RefCell<ControladorDelIde>>,
@@ -54,6 +56,7 @@ pub struct VistaDeAssetsYPublicacion {
 
 impl VistaDeAssetsYPublicacion {
     pub fn nueva(
+        aplicar_borradores: Rc<dyn Fn() -> Result<(), String>>,
         ventana: &Window,
         controlador: Rc<RefCell<ControladorDelIde>>,
         al_cambiar: Rc<dyn Fn()>,
@@ -74,7 +77,7 @@ impl VistaDeAssetsYPublicacion {
 
         let btn_importar = Button::with_label("+ Importar archivos…");
         btn_importar.add_css_class("accion-ejecutar");
-        let btn_nuevo_svg = Button::with_label("+ Nuevo SVG rápido");
+        let btn_nuevo_svg = Button::with_label("+ SVG");
         btn_nuevo_svg.add_css_class("accion-primaria");
         let check_comun = CheckButton::with_label("En comun/");
         check_comun.set_tooltip_text(Some(
@@ -82,16 +85,16 @@ impl VistaDeAssetsYPublicacion {
         ));
 
         let buscador = SearchEntry::new();
-        buscador.set_placeholder_text(Some("Buscar asset…"));
+        buscador.set_placeholder_text(Some("Buscar recurso…"));
         buscador.set_hexpand(true);
 
-        let boton_regenerar = Button::with_label("↻ Regenerar assets.json");
+        let boton_regenerar = Button::with_label("Regenerar assets.json");
         boton_regenerar.add_css_class("accion-primaria");
 
         barra_acciones.append(&btn_importar);
         barra_acciones.append(&btn_nuevo_svg);
         barra_acciones.append(&check_comun);
-        barra_acciones.append(&buscador);
+
         barra_acciones.append(&boton_regenerar);
         panel_assets.append(&barra_acciones);
 
@@ -108,6 +111,7 @@ impl VistaDeAssetsYPublicacion {
             barra_filtros.append(&btn);
             botones_categoria.push((cat, btn));
         }
+        barra_filtros.append(&buscador);
         panel_assets.append(&barra_filtros);
 
         // Cuadrícula de tarjetas visuales.
@@ -128,6 +132,10 @@ impl VistaDeAssetsYPublicacion {
         scroll_assets.set_vexpand(true);
         scroll_assets.set_child(Some(&flow_assets));
         panel_assets.append(&scroll_assets);
+        let pie = GtkBox::new(Orientation::Vertical, 0);
+        pie.add_css_class("barra-migas");
+        let paginas = super::paginador::Paginador::nuevo(&pie, 24);
+        panel_assets.append(&pie);
 
         // Panel inferior de detalle y vista previa grande (140x140).
         let panel_detalle = GtkBox::new(Orientation::Horizontal, 12);
@@ -185,7 +193,7 @@ impl VistaDeAssetsYPublicacion {
         // Columna derecha: Motor local y Empaquetado con selectores de carpeta
         // -----------------------------------------------------------------
         let panel_pub = GtkBox::new(Orientation::Vertical, 8);
-        panel_pub.set_width_request(410);
+        panel_pub.set_width_request(365);
         panel_pub.add_css_class("panel-toolwindow");
         panel_pub.set_margin_top(8);
         panel_pub.set_margin_bottom(8);
@@ -197,15 +205,9 @@ impl VistaDeAssetsYPublicacion {
         tit_motor.set_halign(gtk4::Align::Start);
         panel_pub.append(&tit_motor);
 
-        let (selector_motor, entrada_motor) = crear_selector_de_carpeta(
-            ventana,
-            "",
-            "/ruta/a/escenario-engine",
-            "Seleccionar carpeta de escenario-engine",
-        );
-        panel_pub.append(&selector_motor);
-
         let boton_guardar_motor = Button::with_label("Guardar ruta del motor");
+        let (selector_motor, entrada_motor) = super::selectores::selector_motor(ventana, &boton_guardar_motor);
+        panel_pub.append(&selector_motor);
         boton_guardar_motor.add_css_class("accion-primaria");
         panel_pub.append(&boton_guardar_motor);
 
@@ -227,17 +229,17 @@ impl VistaDeAssetsYPublicacion {
         panel_pub.append(&selector_salida);
 
         let check_bundle = CheckButton::with_label(
-            "Compilar bundle estático (dist/juego.js) si Bun está disponible",
+            "Compilar dist/juego.js con Bun",
         );
         check_bundle.set_active(true);
         panel_pub.append(&check_bundle);
 
         let check_forzar = CheckButton::with_label(
-            "Exportar aunque existan errores de validación (modo prototipo)",
+            "Permitir exportar con errores de validación",
         );
         panel_pub.append(&check_forzar);
 
-        let boton_empaquetar = Button::with_label("📦 Empaquetar proyecto");
+        let boton_empaquetar = Button::with_label("Empaquetar proyecto");
         boton_empaquetar.add_css_class("accion-ejecutar");
         panel_pub.append(&boton_empaquetar);
 
@@ -259,7 +261,11 @@ impl VistaDeAssetsYPublicacion {
         paned.set_hexpand(true);
         paned.set_vexpand(true);
         paned.set_start_child(Some(&panel_assets));
-        paned.set_end_child(Some(&panel_pub));
+        let scroll_publicacion = ScrolledWindow::new();
+        scroll_publicacion.set_min_content_width(396);
+        scroll_publicacion.set_hscrollbar_policy(gtk4::PolicyType::Never);
+        scroll_publicacion.set_child(Some(&panel_pub));
+        paned.set_end_child(Some(&scroll_publicacion));
         paned.set_resize_start_child(true);
         paned.set_resize_end_child(false);
         paned.set_shrink_start_child(true);
@@ -304,7 +310,7 @@ impl VistaDeAssetsYPublicacion {
             let escenas = Rc::clone(&escenas_preview);
             let cuadro = Rc::clone(&cuadro_preview);
             glib::timeout_add_local(std::time::Duration::from_millis(240), move || {
-                if escenas.borrow().len() > 1 && preview_ref.is_visible() {
+                if escenas.borrow().len() > 1 && preview_ref.is_mapped() {
                     cuadro.set(cuadro.get().wrapping_add(1));
                     preview_ref.queue_draw();
                 }
@@ -315,6 +321,7 @@ impl VistaDeAssetsYPublicacion {
         let vista = Rc::new(Self {
             contenedor,
             flow_assets,
+            paginas,
             buscador,
             categoria_activa,
             botones_categoria,
@@ -330,6 +337,7 @@ impl VistaDeAssetsYPublicacion {
             btn_asignar_sel,
             btn_eliminar_asset,
             entrada_motor,
+            ultimo_motor: RefCell::new(None),
             entrada_salida,
             vista_reporte,
             ctrl_ref: Rc::clone(&controlador),
@@ -403,7 +411,7 @@ impl VistaDeAssetsYPublicacion {
             });
         }
 
-        // Botón + Nuevo SVG rápido.
+        // Botón + SVG.
         {
             let win_ref = ventana.clone();
             let ctrl = Rc::clone(&controlador);
@@ -413,12 +421,21 @@ impl VistaDeAssetsYPublicacion {
             });
         }
 
+        let debil = Rc::downgrade(&vista);
+        vista.paginas.conectar(Rc::new(move || {
+            if let Some(v) = debil.upgrade() {
+                scroll_assets.vadjustment().set_value(0.0);
+                v.refrescar(&v.ctrl_ref.borrow());
+            }
+        }));
+
         // Filtros por categoría.
         for (cat, btn) in &vista.botones_categoria {
             let v = Rc::clone(&vista);
             let ctrl = Rc::clone(&controlador);
             let categoria = *cat;
             btn.connect_clicked(move |_| {
+                v.paginas.reiniciar();
                 v.categoria_activa.set(categoria);
                 for (otra_cat, otro_btn) in &v.botones_categoria {
                     if *otra_cat == categoria {
@@ -437,6 +454,7 @@ impl VistaDeAssetsYPublicacion {
             let v = Rc::clone(&vista);
             let ctrl = Rc::clone(&controlador);
             vista.buscador.connect_search_changed(move |_| {
+                v.paginas.reiniciar();
                 let c = ctrl.borrow();
                 v.refrescar(&c);
             });
@@ -576,15 +594,15 @@ impl VistaDeAssetsYPublicacion {
             let ctrl = Rc::clone(&controlador);
             let v = Rc::clone(&vista);
             boton_guardar_motor.connect_clicked(move |_| {
-                let ruta = v.entrada_motor.text().trim().to_string();
-                {
+                let resultado = super::selectores::leer_motor(&v.entrada_motor).and_then(|ruta| {
                     let mut c = ctrl.borrow_mut();
-                    c.establecer_ruta_motor_local(if ruta.is_empty() { None } else { Some(ruta) });
-                    let _ = c.guardar_todo();
-                }
-                v.vista_reporte
-                    .buffer()
-                    .set_text("✓ Ruta del motor local guardada en proyecto.escenario.json.");
+                    c.establecer_ruta_motor_local(ruta);
+                    c.guardar_todo()
+                });
+                v.vista_reporte.buffer().set_text(match &resultado {
+                    Ok(()) => "Ruta guardada en proyecto.escenario.json.",
+                    Err(error) => error,
+                });
             });
         }
 
@@ -606,7 +624,7 @@ impl VistaDeAssetsYPublicacion {
                     intentar_compilar_bundle_estatico: check_bundle.is_active(),
                     ignorar_errores_de_validacion: check_forzar.is_active(),
                 };
-                let resultado = { ctrl.borrow_mut().empaquetar_proyecto(&opciones) };
+                let resultado = aplicar_borradores().and_then(|_| ctrl.borrow_mut().empaquetar_proyecto(&opciones));
                 match resultado {
                     Ok(reporte) => {
                         let mut lineas = Vec::new();
@@ -644,29 +662,45 @@ impl VistaDeAssetsYPublicacion {
             });
         }
 
+        let debil = Rc::downgrade(&vista);
+        vista.contenedor.connect_map(move |_| {
+            if let Some(v) = debil.upgrade() {
+                v.refrescar(&v.ctrl_ref.borrow());
+            }
+        });
+        let debil = Rc::downgrade(&vista);
+        vista.contenedor.connect_unmap(move |_| {
+            if let Some(v) = debil.upgrade() {
+                v.liberar_miniaturas();
+                v.escenas_preview.borrow_mut().clear();
+            }
+        });
         vista
+    }
+
+    fn liberar_miniaturas(&self) {
+        while let Some(hijo) = self.flow_assets.first_child() {
+            self.flow_assets.remove(&hijo);
+        }
     }
 
     pub fn refrescar(self: &Rc<Self>, controlador: &ControladorDelIde) {
         if let Some(proyecto) = controlador.proyecto() {
-            let motor_actual = proyecto
-                .configuracion
-                .ruta_motor_local
-                .as_deref()
-                .unwrap_or("");
-            if self.entrada_motor.text() != motor_actual {
-                self.entrada_motor.set_text(motor_actual);
+            let clave = (proyecto.raiz.clone(), proyecto.configuracion.ruta_motor_local.clone());
+            let cambio_proyecto = self.ultimo_motor.borrow().as_ref().map(|valor| &valor.0) != Some(&clave.0);
+            if self.ultimo_motor.borrow().as_ref() != Some(&clave) {
+                self.entrada_motor.set_text(clave.1.as_deref().unwrap_or(""));
+                self.ultimo_motor.replace(Some(clave));
             }
             let salida_actual = self.entrada_salida.text();
-            if salida_actual.trim().is_empty() || salida_actual == "./publicacion" {
+            if cambio_proyecto || salida_actual.trim().is_empty() || salida_actual == "./publicacion" {
                 self.entrada_salida
                     .set_text(&format!("{}/publicacion", proyecto.raiz.trim_end_matches('/')));
             }
         }
 
-        while let Some(hijo) = self.flow_assets.first_child() {
-            self.flow_assets.remove(&hijo);
-        }
+        self.liberar_miniaturas();
+        if !self.contenedor.is_mapped() { return; }
 
         let Some(nivel) = controlador.nivel_activo() else {
             self.actualizar_panel_detalle(controlador, None);
@@ -677,14 +711,11 @@ impl VistaDeAssetsYPublicacion {
         let consulta = self.buscador.text().trim().to_ascii_lowercase();
         let sel_actual = self.clave_seleccionada.borrow().clone();
 
-        for (clave, entrada) in &nivel.assets_combinados.entradas {
-            if !cat_activa.incluye(entrada) {
-                continue;
-            }
-            if !consulta.is_empty() && !clave.to_ascii_lowercase().contains(&consulta) {
-                continue;
-            }
-
+        let resultados: Vec<_> = nivel.assets_combinados.entradas.iter()
+            .filter(|(clave, entrada)| cat_activa.incluye(entrada)
+                && (consulta.is_empty() || clave.to_ascii_lowercase().contains(&consulta)))
+            .collect();
+        for &(clave, entrada) in &resultados[self.paginas.rango(resultados.len())] {
             let svg = if entrada.es_visual() {
                 controlador.leer_svg_de_asset(clave, 0)
             } else {

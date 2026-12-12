@@ -26,13 +26,8 @@ pub fn refrescar_inspector(
     let (referencia, mapa_clon, assets_visuales, svg_activo, entrada_activa) = {
         let ctrl = controlador.borrow();
         let Some(ref_sel) = ctrl.elemento_seleccionado() else {
-            let ayuda = Label::new(Some(
-                "Selecciona un elemento en mapa.tmj o arrastra un asset/pieza desde el panel izquierdo para inspeccionar sus propiedades.",
-            ));
-            ayuda.add_css_class("texto-migas");
-            ayuda.set_wrap(true);
-            ayuda.set_halign(gtk4::Align::Start);
-            contenedor.append(&ayuda);
+            drop(ctrl);
+            super::objetos::mostrar_objetos(contenedor, controlador, al_cambiar);
             return;
         };
         let Some(nivel) = ctrl.nivel_activo() else {
@@ -102,12 +97,23 @@ pub fn refrescar_inspector(
         (ref_sel, nivel.mapa.clone(), claves, svg, entrada)
     };
 
+    let volver = Button::with_label("‹  Objetos del mapa");
+    let ctrl = controlador.clone();
+    let cambiar = al_cambiar.clone();
+    volver.connect_clicked(move |_| {
+        ctrl.borrow_mut().seleccionar_elemento(None);
+        cambiar();
+    });
+    contenedor.append(&volver);
+
     if let Some(entrada) = entrada_activa {
         let fila_preview = GtkBox::new(Orientation::Horizontal, 8);
         let mini = crear_miniatura_asset(entrada, svg_activo, 64);
-        let lbl_prev = Label::new(Some("Vista previa del asset actual"));
+        let lbl_prev = Label::new(Some("Recurso actual"));
         lbl_prev.add_css_class("texto-migas");
+        lbl_prev.set_hexpand(true);
         lbl_prev.set_wrap(true);
+        lbl_prev.set_xalign(0.0);
         fila_preview.append(&mini);
         fila_preview.append(&lbl_prev);
         contenedor.append(&fila_preview);

@@ -1,6 +1,6 @@
 //! Pestaña "Contenido y Mundo" para configurar meta, jugador, cámara, personajes, planos y JSON.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gtk4::prelude::*;
@@ -14,6 +14,9 @@ use crate::dominio::contenido::{Idioma, PlanoDeCamara};
 
 pub struct VistaDeContenido {
     pub contenedor: GtkBox,
+    basico_modificado: Cell<bool>,
+    refrescando: Cell<bool>,
+    aplicar_json: Button,
     entrada_titulo: Entry,
     entrada_fondo: Entry,
     entrada_jugador: Entry,
@@ -106,7 +109,9 @@ impl VistaDeContenido {
 
         let barra_json = GtkBox::new(Orientation::Horizontal, 6);
         barra_json.add_css_class("barra-migas");
-        let lbl_json = Label::new(Some("contenido.json  —  diálogos, secuencias, cinemáticas y salida"));
+        let lbl_json = Label::new(Some(
+            "contenido.json  —  diálogos, secuencias, cinemáticas y salida",
+        ));
         lbl_json.add_css_class("texto-migas");
         lbl_json.set_hexpand(true);
         lbl_json.set_halign(gtk4::Align::Start);
@@ -128,10 +133,12 @@ impl VistaDeContenido {
         scroll_json.set_hexpand(true);
         scroll_json.set_vexpand(true);
         scroll_json.set_child(Some(&vista_json));
+        super::lineas::numerar(&vista_json, &scroll_json);
         panel_der.append(&scroll_json);
 
         let etiqueta_estado = Label::new(Some(""));
         etiqueta_estado.add_css_class("texto-migas");
+        etiqueta_estado.set_wrap(true);
         etiqueta_estado.set_halign(gtk4::Align::Start);
         etiqueta_estado.set_margin_start(10);
         etiqueta_estado.set_margin_top(4);
@@ -143,6 +150,9 @@ impl VistaDeContenido {
 
         let vista = Rc::new(Self {
             contenedor,
+            basico_modificado: Cell::new(false),
+            refrescando: Cell::new(false),
+            aplicar_json: boton_aplicar_json.clone(),
             entrada_titulo,
             entrada_fondo,
             entrada_jugador,
@@ -150,6 +160,43 @@ impl VistaDeContenido {
             vista_json,
             etiqueta_estado,
         });
+
+        // Evita que los formularios sustituyan un borrador de JSON sin aplicar.
+        let formulario = panel_izq.downgrade();
+        let debil = Rc::downgrade(&vista);
+        vista
+            .vista_json
+            .buffer()
+            .connect_modified_changed(move |buf| {
+                if debil.upgrade().is_some_and(|v| v.refrescando.get()) {
+                    return;
+                }
+                if let Some(panel) = formulario.upgrade() {
+                    panel.set_sensitive(!buf.is_modified());
+                }
+            });
+
+        for campo in [
+            &vista.entrada_titulo,
+            &vista.entrada_fondo,
+            &vista.entrada_jugador,
+            &vista.entrada_acompanante,
+        ] {
+            let debil = Rc::downgrade(&vista);
+            let aplicar = boton_aplicar_json.downgrade();
+            campo.connect_changed(move |_| {
+                if let Some(v) = debil.upgrade() {
+                    if v.refrescando.get() {
+                        return;
+                    }
+                    v.basico_modificado.set(true);
+                    v.vista_json.set_editable(false);
+                    if let Some(b) = aplicar.upgrade() {
+                        b.set_sensitive(false);
+                    }
+                }
+            });
+        }
 
         // Conectar botón de configuración básica.
         {
@@ -159,30 +206,7 @@ impl VistaDeContenido {
             boton_aplicar_basico.connect_clicked(move |_| {
                 {
                     let mut c = ctrl.borrow_mut();
-                    if let Some(nivel) = c.nivel_activo_mut() {
-                        nivel.contenido.meta.titulo = v.entrada_titulo.text().to_string();
-                        let fondo = v.entrada_fondo.text().trim().to_string();
-                        let mundo = nivel.contenido.mundo.get_or_insert_with(Default::default);
-                        mundo.fondo = if fondo.is_empty() { None } else { Some(fondo) };
-
-                        let jug = v.entrada_jugador.text().trim().to_string();
-                        let acomp = v.entrada_acompanante.text().trim().to_string();
-                        if jug.is_empty() {
-                            nivel.contenido.jugador = None;
-                        } else {
-                            let actual = nivel.contenido.jugador.get_or_insert_with(|| {
-                                crate::dominio::contenido::ConfiguracionDeJugador {
-                                    personaje: jug.clone(),
-                                    velocidad_en_metros_por_segundo: Some(2.4),
-                                    acompanante: None,
-                                    distancia_del_acompanante_en_metros: None,
-                                }
-                            });
-                            actual.personaje = jug;
-                            actual.acompanante = if acomp.is_empty() { None } else { Some(acomp) };
-                        }
-                        nivel.modificado = true;
-                    }
+                    v.aplicar_basico(&mut c);
                     c.validar_nivel_activo();
                 }
                 notificar();
@@ -254,6 +278,7 @@ impl VistaDeContenido {
                 let res = { ctrl.borrow_mut().aplicar_contenido_desde_json(&texto) };
                 match res {
                     Ok(()) => {
+                        buf.set_modified(false);
                         v.etiqueta_estado.set_text("JSON aplicado y validado.");
                         notificar();
                     }
@@ -265,24 +290,87 @@ impl VistaDeContenido {
             let ctrl = Rc::clone(&controlador);
             let v = Rc::clone(&vista);
             boton_recargar_json.connect_clicked(move |_| {
+                v.sincronizar_basico();
+                v.vista_json.buffer().set_modified(false);
                 {
                     let c = ctrl.borrow();
                     v.refrescar(&c);
                 }
-                v.etiqueta_estado.set_text("JSON recargado desde el modelo.");
+                v.etiqueta_estado
+                    .set_text("JSON recargado desde el modelo.");
             });
         }
 
         vista
     }
 
+    fn sincronizar_basico(&self) {
+        self.basico_modificado.set(false);
+        self.vista_json.set_editable(true);
+        self.aplicar_json.set_sensitive(true);
+    }
+
+    fn aplicar_basico(&self, c: &mut ControladorDelIde) {
+        if let Some(nivel) = c.nivel_activo_mut() {
+            nivel.contenido.meta.titulo = self.entrada_titulo.text().to_string();
+            let fondo = self.entrada_fondo.text().trim().to_string();
+            if !fondo.is_empty() || nivel.contenido.mundo.is_some() {
+                let mundo = nivel.contenido.mundo.get_or_insert_with(Default::default);
+                mundo.fondo = if fondo.is_empty() { None } else { Some(fondo) };
+            }
+
+            let jug = self.entrada_jugador.text().trim().to_string();
+            let acomp = self.entrada_acompanante.text().trim().to_string();
+            if jug.is_empty() {
+                nivel.contenido.jugador = None;
+            } else {
+                let actual = nivel.contenido.jugador.get_or_insert_with(|| {
+                    crate::dominio::contenido::ConfiguracionDeJugador {
+                        personaje: jug.clone(),
+                        velocidad_en_metros_por_segundo: Some(2.4),
+                        acompanante: None,
+                        distancia_del_acompanante_en_metros: None,
+                    }
+                });
+                actual.personaje = jug;
+                actual.acompanante = if acomp.is_empty() { None } else { Some(acomp) };
+            }
+            nivel.modificado = true;
+        }
+        self.sincronizar_basico();
+    }
+
+    pub fn pendiente(&self) -> bool {
+        self.basico_modificado.get() || self.vista_json.buffer().is_modified()
+    }
+
+    pub fn aplicar_pendiente(&self, ctrl: &mut ControladorDelIde) -> Result<(), String> {
+        if self.basico_modificado.get() {
+            self.aplicar_basico(ctrl);
+        }
+        let buf = self.vista_json.buffer();
+        if buf.is_modified() {
+            let texto = buf.text(&buf.start_iter(), &buf.end_iter(), false);
+            ctrl.aplicar_contenido_desde_json(&texto)?;
+            buf.set_modified(false);
+        }
+        Ok(())
+    }
+
     pub fn refrescar(&self, controlador: &ControladorDelIde) {
+        if self.pendiente() {
+            return;
+        }
+        self.refrescando.set(true);
         let Some(nivel) = controlador.nivel_activo() else {
             self.entrada_titulo.set_text("");
             self.entrada_fondo.set_text("");
             self.entrada_jugador.set_text("");
             self.entrada_acompanante.set_text("");
+            self.sincronizar_basico();
             self.vista_json.buffer().set_text("");
+            self.vista_json.buffer().set_modified(false);
+            self.refrescando.set(false);
             return;
         };
 
@@ -293,7 +381,7 @@ impl VistaDeContenido {
                 .mundo
                 .as_ref()
                 .and_then(|m| m.fondo.as_deref())
-                .unwrap_or("#bfe6f5"),
+                .unwrap_or(""),
         );
         self.entrada_jugador.set_text(
             nivel
@@ -312,9 +400,15 @@ impl VistaDeContenido {
                 .unwrap_or(""),
         );
 
+        self.sincronizar_basico();
         if let Ok(json) = controlador.contenido_activo_como_json() {
-            self.vista_json.buffer().set_text(&json);
+            let buf = self.vista_json.buffer();
+            if buf.text(&buf.start_iter(), &buf.end_iter(), false).as_str() != json {
+                buf.set_text(&json);
+            }
+            buf.set_modified(false);
         }
+        self.refrescando.set(false);
     }
 }
 

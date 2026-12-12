@@ -90,6 +90,7 @@ impl VistaDeMinijuegos {
         barra.add_css_class("barra-migas");
         let boton_guardar = Button::with_label("Guardar");
         boton_guardar.add_css_class("accion-ejecutar");
+        let recargar = Button::with_label("Recargar");
         let boton_revisar = Button::with_label("✓ Revisar contrato");
         boton_revisar.add_css_class("accion-primaria");
         let btn_snip_audio = Button::with_label("+ audio.decir");
@@ -97,6 +98,7 @@ impl VistaDeMinijuegos {
         let btn_snip_reloj = Button::with_label("+ enCadaCuadro");
 
         barra.append(&boton_guardar);
+        barra.append(&recargar);
         barra.append(&boton_revisar);
         barra.append(&btn_snip_audio);
         barra.append(&btn_snip_anim);
@@ -113,6 +115,7 @@ impl VistaDeMinijuegos {
         scroll_codigo.set_hexpand(true);
         scroll_codigo.set_vexpand(true);
         scroll_codigo.set_child(Some(&vista_codigo));
+        super::lineas::numerar(&vista_codigo, &scroll_codigo);
         panel_der.append(&scroll_codigo);
 
         let etiqueta_revision = Label::new(Some("Selecciona o crea un minijuego."));
@@ -135,26 +138,44 @@ impl VistaDeMinijuegos {
             bloqueando_lista: Cell::new(false),
         });
 
+        {
+            let ctrl = controlador.clone();
+            let v = vista.clone();
+            recargar.connect_clicked(move |_| {
+                v.vista_codigo.buffer().set_modified(false);
+                v.refrescar(&ctrl.borrow());
+            });
+        }
+
         // Seleccionar un minijuego en la lista (protegido contra reentrada).
         {
             let ctrl = Rc::clone(&controlador);
             let v = Rc::clone(&vista);
-            vista.lista_minijuegos.connect_row_selected(move |_lista, fila| {
-                if v.bloqueando_lista.get() {
-                    return;
-                }
-                let Some(fila) = fila else {
-                    return;
-                };
-                if let Some(etiqueta) = fila.child().and_then(|w| w.downcast::<Label>().ok()) {
-                    let nombre = etiqueta.text().to_string();
-                    {
-                        ctrl.borrow_mut().seleccionar_minijuego(&nombre);
+            vista
+                .lista_minijuegos
+                .connect_row_selected(move |_lista, fila| {
+                    if v.bloqueando_lista.get() {
+                        return;
                     }
-                    let c = ctrl.borrow();
-                    v.cargar_codigo_activo(&c);
-                }
-            });
+                    let Some(fila) = fila else {
+                        return;
+                    };
+                    if let Some(etiqueta) = fila.child().and_then(|w| w.downcast::<Label>().ok()) {
+                        if v.pendiente() {
+                            v.marcar_activo(&ctrl.borrow());
+                            v.etiqueta_revision.set_text(
+                                "Guarda el código o pulsa Recargar para descartar los cambios.",
+                            );
+                            return;
+                        }
+                        let nombre = etiqueta.text().to_string();
+                        {
+                            ctrl.borrow_mut().seleccionar_minijuego(&nombre);
+                        }
+                        let c = ctrl.borrow();
+                        v.cargar_codigo_activo(&c);
+                    }
+                });
         }
 
         // Crear nuevo minijuego desde plantilla.
@@ -163,9 +184,15 @@ impl VistaDeMinijuegos {
             let v = Rc::clone(&vista);
             let notificar = Rc::clone(&al_cambiar);
             boton_crear.connect_clicked(move |_| {
+                if v.pendiente() {
+                    v.etiqueta_revision
+                        .set_text("Guarda el código antes de crear otro minijuego.");
+                    return;
+                }
                 let nombre = entrada_nombre.text().to_string();
                 if nombre.trim().is_empty() {
-                    v.etiqueta_revision.set_text("Escribe un nombre para el minijuego.");
+                    v.etiqueta_revision
+                        .set_text("Escribe un nombre para el minijuego.");
                     return;
                 }
                 let objetivo = entrada_objetivo.text().to_string();
@@ -195,12 +222,7 @@ impl VistaDeMinijuegos {
             let v = Rc::clone(&vista);
             let notificar = Rc::clone(&al_cambiar);
             boton_guardar.connect_clicked(move |_| {
-                let buf = v.vista_codigo.buffer();
-                let codigo = buf.text(&buf.start_iter(), &buf.end_iter(), false).to_string();
-                let res = {
-                    ctrl.borrow_mut()
-                        .actualizar_codigo_minijuego_activo(codigo)
-                };
+                let res = v.guardar_pendiente(&mut ctrl.borrow_mut());
                 match res {
                     Ok(()) => notificar(),
                     Err(err) => v.etiqueta_revision.set_text(&format!("Error: {err}")),
@@ -213,13 +235,11 @@ impl VistaDeMinijuegos {
             let ctrl = Rc::clone(&controlador);
             let v = Rc::clone(&vista);
             boton_revisar.connect_clicked(move |_| {
-                let buf = v.vista_codigo.buffer();
-                let codigo = buf.text(&buf.start_iter(), &buf.end_iter(), false).to_string();
-                {
-                    let _ = ctrl.borrow_mut().actualizar_codigo_minijuego_activo(codigo);
+                // Revisar el borrador nunca debe modificar el archivo.
+                if let Some(mut copia) = ctrl.borrow().minijuego_activo().cloned() {
+                    copia.codigo_fuente = v.texto();
+                    v.pintar_revision(crate::dominio::minijuego::revisar_minijuego(&copia));
                 }
-                let c = ctrl.borrow();
-                v.mostrar_revision(&c);
             });
         }
 
@@ -243,6 +263,35 @@ impl VistaDeMinijuegos {
         vista
     }
 
+    pub fn pendiente(&self) -> bool {
+        self.vista_codigo.buffer().is_modified()
+    }
+
+    fn texto(&self) -> String {
+        let buf = self.vista_codigo.buffer();
+        buf.text(&buf.start_iter(), &buf.end_iter(), false)
+            .to_string()
+    }
+
+    pub fn guardar_pendiente(&self, ctrl: &mut ControladorDelIde) -> Result<(), String> {
+        if self.pendiente() {
+            ctrl.actualizar_codigo_minijuego_activo(self.texto())?;
+            self.vista_codigo.buffer().set_modified(false);
+        }
+        Ok(())
+    }
+
+    fn marcar_activo(&self, ctrl: &ControladorDelIde) {
+        self.bloqueando_lista.set(true);
+        if let (Some(proyecto), Some(activo)) = (ctrl.proyecto(), ctrl.minijuego_activo()) {
+            if let Some(idx) = proyecto.minijuegos.keys().position(|n| n == &activo.nombre) {
+                let fila = self.lista_minijuegos.row_at_index(idx as i32);
+                self.lista_minijuegos.select_row(fila.as_ref());
+            }
+        }
+        self.bloqueando_lista.set(false);
+    }
+
     pub fn refrescar(&self, controlador: &ControladorDelIde) {
         self.bloqueando_lista.set(true);
         while let Some(hijo) = self.lista_minijuegos.first_child() {
@@ -258,23 +307,34 @@ impl VistaDeMinijuegos {
                 self.lista_minijuegos.append(&lbl);
             }
         }
-        self.bloqueando_lista.set(false);
-        self.cargar_codigo_activo(controlador);
+        self.marcar_activo(controlador);
+        if !self.pendiente() {
+            self.cargar_codigo_activo(controlador);
+        }
     }
 
     fn cargar_codigo_activo(&self, controlador: &ControladorDelIde) {
         if let Some(minijuego) = controlador.minijuego_activo() {
-            self.vista_codigo.buffer().set_text(&minijuego.codigo_fuente);
+            if self.texto() != minijuego.codigo_fuente {
+                self.vista_codigo
+                    .buffer()
+                    .set_text(&minijuego.codigo_fuente);
+            }
+            self.vista_codigo.buffer().set_modified(false);
             self.mostrar_revision(controlador);
         } else {
             self.vista_codigo.buffer().set_text("");
+            self.vista_codigo.buffer().set_modified(false);
             self.etiqueta_revision
                 .set_text("No hay ningún minijuego seleccionado.");
         }
     }
 
     fn mostrar_revision(&self, controlador: &ControladorDelIde) {
-        let problemas = controlador.revisar_minijuego_activo();
+        self.pintar_revision(controlador.revisar_minijuego_activo());
+    }
+
+    fn pintar_revision(&self, problemas: Vec<crate::dominio::validacion::ProblemaDeValidacion>) {
         if problemas.is_empty() {
             self.etiqueta_revision
                 .set_text("✓ Contrato de minijuego y principios de Pardalis verificados.");

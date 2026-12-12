@@ -27,6 +27,7 @@ use crate::dominio::mapa::ModoDeColocacionDeAsset;
 pub struct DockExploradorDeAssets {
     pub contenedor: GtkBox,
     flow_assets: FlowBox,
+    paginas: Rc<super::paginador::Paginador>,
     buscador: SearchEntry,
     combo_modo: DropDown,
     etiqueta_info: Label,
@@ -54,7 +55,7 @@ impl DockExploradorDeAssets {
         btn_importar.set_tooltip_text(Some("Importar archivos .svg, audio o .mp4 al proyecto"));
 
         let btn_nuevo_svg = Button::with_label("+ SVG");
-        btn_nuevo_svg.add_css_class("accion-ejecutar");
+        btn_nuevo_svg.add_css_class("accion-primaria");
         btn_nuevo_svg.set_tooltip_text(Some("Crear un SVG vectorial rápido desde plantilla"));
 
         let btn_regenerar = Button::with_label("↻");
@@ -66,7 +67,7 @@ impl DockExploradorDeAssets {
         contenedor.append(&barra_top);
 
         let buscador = SearchEntry::new();
-        buscador.set_placeholder_text(Some("Filtrar assets…"));
+        buscador.set_placeholder_text(Some("Filtrar recursos…"));
         contenedor.append(&buscador);
 
         let modos: Vec<&str> = ModoDeColocacionDeAsset::TODOS
@@ -87,11 +88,14 @@ impl DockExploradorDeAssets {
 
         let scroll = ScrolledWindow::new();
         scroll.set_vexpand(true);
-        scroll.set_min_content_height(180);
+        scroll.set_min_content_height(120);
         scroll.set_child(Some(&flow_assets));
         contenedor.append(&scroll);
 
-        let etiqueta_info = Label::new(Some("Arrastra un asset al mapa o suelta archivos aquí."));
+        let paginas = super::paginador::Paginador::nuevo(&contenedor, 12);
+        let etiqueta_info = Label::new(None);
+        etiqueta_info.set_visible(false);
+        etiqueta_info.connect_label_notify(|l| l.set_visible(!l.label().is_empty()));
         etiqueta_info.add_css_class("subtitulo-bienvenida");
         etiqueta_info.set_wrap(true);
         etiqueta_info.set_halign(gtk4::Align::Start);
@@ -100,6 +104,7 @@ impl DockExploradorDeAssets {
         let dock = Rc::new(Self {
             contenedor,
             flow_assets,
+            paginas,
             buscador,
             combo_modo,
             etiqueta_info,
@@ -204,11 +209,20 @@ impl DockExploradorDeAssets {
         // Filtrado al escribir.
         {
             let ctrl = Rc::clone(&controlador);
-            let d = Rc::clone(&dock);
+            let d = Rc::downgrade(&dock);
             let centro = Rc::clone(&obtener_centro_mapa);
             let notificar = Rc::clone(&al_cambiar);
+            let actualizar = Rc::new(move || {
+                if let Some(d) = d.upgrade() {
+                    scroll.vadjustment().set_value(0.0);
+                    d.refrescar(Rc::clone(&ctrl), Rc::clone(&centro), Rc::clone(&notificar));
+                }
+            });
+            dock.paginas.conectar(actualizar.clone());
+            let paginas = dock.paginas.clone();
             dock.buscador.connect_search_changed(move |_| {
-                d.refrescar(Rc::clone(&ctrl), Rc::clone(&centro), Rc::clone(&notificar));
+                paginas.reiniciar();
+                actualizar();
             });
         }
 
@@ -233,13 +247,15 @@ impl DockExploradorDeAssets {
             let Some(nivel) = c.nivel_activo() else {
                 return;
             };
-            nivel
+            let resultados: Vec<_> = nivel
                 .assets_combinados
                 .entradas
                 .iter()
                 .filter(|(clave, _)| {
                     filtro.is_empty() || clave.to_ascii_lowercase().contains(&filtro)
                 })
+                .collect();
+            resultados[self.paginas.rango(resultados.len())].iter().copied()
                 .map(|(clave, entrada)| {
                     let svg = if entrada.es_visual() {
                         c.leer_svg_de_asset(clave, 0)

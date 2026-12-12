@@ -49,17 +49,17 @@ impl VistaDeBienvenida {
         // 1. Barra lateral izquierda (estilo IntelliJ Welcome)
         // -----------------------------------------------------------------
         let sidebar = GtkBox::new(Orientation::Vertical, 10);
-        sidebar.set_width_request(268);
+        sidebar.set_width_request(238);
+        sidebar.set_hexpand(false);
         sidebar.add_css_class("bienvenida-sidebar");
 
         let cabecera_marca = GtkBox::new(Orientation::Horizontal, 10);
-        let emblema = Label::new(Some("EE"));
-        emblema.add_css_class("emblema-grande");
+        let emblema = super::estilos::emblema(40);
         let textos_marca = GtkBox::new(Orientation::Vertical, 2);
         let lbl_app = Label::new(Some("Escenario Editor"));
         lbl_app.add_css_class("titulo-bienvenida");
         lbl_app.set_halign(gtk4::Align::Start);
-        let lbl_sub = Label::new(Some("Pardalis 3.0 • IDE Visual"));
+        let lbl_sub = Label::new(Some("Pardalis 3.0"));
         lbl_sub.add_css_class("subtitulo-bienvenida");
         lbl_sub.set_halign(gtk4::Align::Start);
         textos_marca.append(&lbl_app);
@@ -72,9 +72,9 @@ impl VistaDeBienvenida {
         sep_top.set_margin_top(6);
         sidebar.append(&sep_top);
 
-        let btn_nav_recientes = crear_boton_nav("📂  Proyectos recientes", true);
-        let btn_nav_nuevo = crear_boton_nav("✨  Nuevo proyecto", false);
-        let btn_nav_abrir = crear_boton_nav("📥  Abrir carpeta existente…", false);
+        let btn_nav_recientes = crear_boton_nav("Proyectos recientes", true);
+        let btn_nav_nuevo = crear_boton_nav("Nuevo proyecto", false);
+        let btn_nav_abrir = crear_boton_nav("Abrir carpeta…", false);
         let btn_volver_editor = Button::with_label("▶  Volver al editor");
         btn_volver_editor.add_css_class("accion-ejecutar");
         btn_volver_editor.set_visible(false);
@@ -116,14 +116,29 @@ impl VistaDeBienvenida {
         tit_rec.set_hexpand(true);
         tit_rec.set_halign(gtk4::Align::Start);
 
-        let btn_ir_nuevo = Button::with_label("✨ Nuevo proyecto");
+        let btn_ir_nuevo = Button::with_label("+  Nuevo proyecto");
         btn_ir_nuevo.add_css_class("accion-ejecutar");
-        let btn_ir_abrir = Button::with_label("📂 Abrir carpeta…");
+        let btn_ir_abrir = Button::with_label("Abrir carpeta…");
         btn_ir_abrir.add_css_class("accion-primaria");
-        cabecera_rec.append(&tit_rec);
+        let portada = gtk4::Overlay::new();
+        portada.set_child(Some(&super::portada::paisaje()));
+        portada.add_css_class("portada");
+        portada.set_overflow(gtk4::Overflow::Hidden);
+        let acciones = GtkBox::new(Orientation::Vertical, 18);
+        acciones.set_margin_start(28);
+        acciones.set_valign(gtk4::Align::Center);
+        acciones.set_halign(gtk4::Align::Start);
+        let titulo = Label::new(Some("Proyectos"));
+        titulo.add_css_class("titulo-portada");
+        titulo.set_xalign(0.0);
+        acciones.append(&titulo);
         cabecera_rec.append(&btn_ir_nuevo);
         cabecera_rec.append(&btn_ir_abrir);
-        pagina_recientes.append(&cabecera_rec);
+        acciones.append(&cabecera_rec);
+        portada.add_overlay(&acciones);
+        pagina_recientes.append(&portada);
+        tit_rec.set_margin_top(18);
+        pagina_recientes.append(&tit_rec);
 
         let buscador = SearchEntry::new();
         buscador.set_placeholder_text(Some("Buscar proyecto reciente por nombre o ruta…"));
@@ -146,7 +161,7 @@ impl VistaDeBienvenida {
         let pagina_nuevo = GtkBox::new(Orientation::Vertical, 12);
         pagina_nuevo.add_css_class("bienvenida-contenido");
 
-        let tit_nuevo = Label::new(Some("Crear nuevo proyecto de aventura"));
+        let tit_nuevo = Label::new(Some("Nuevo proyecto"));
         tit_nuevo.add_css_class("titulo-pagina-bienvenida");
         tit_nuevo.set_halign(gtk4::Align::Start);
         pagina_nuevo.append(&tit_nuevo);
@@ -193,14 +208,10 @@ impl VistaDeBienvenida {
 
         let _ = campo_etiqueta(
             &pagina_nuevo,
-            "Carpeta local de escenario-engine (opcional, para ▶ Probar y Empaquetar)",
+            "Motor para probar y publicar · Puedes configurarlo después",
         );
-        let (selector_motor, entrada_motor) = crear_selector_de_carpeta(
-            ventana,
-            "",
-            "Opcional: ruta a tu copia local de escenario-engine",
-            "Seleccionar carpeta de escenario-engine",
-        );
+        let btn_crear_proyecto = Button::with_label("Crear y abrir proyecto");
+        let (selector_motor, entrada_motor) = super::selectores::selector_motor(ventana, &btn_crear_proyecto);
         pagina_nuevo.append(&selector_motor);
 
         let banner_error_nuevo = Label::new(None);
@@ -211,7 +222,6 @@ impl VistaDeBienvenida {
 
         let fila_acciones_nuevo = GtkBox::new(Orientation::Horizontal, 8);
         let btn_cancelar_nuevo = Button::with_label("← Volver a recientes");
-        let btn_crear_proyecto = Button::with_label("✨ Crear y abrir proyecto");
         btn_crear_proyecto.add_css_class("accion-ejecutar");
         fila_acciones_nuevo.append(&btn_cancelar_nuevo);
         fila_acciones_nuevo.append(&btn_crear_proyecto);
@@ -370,11 +380,13 @@ impl VistaDeBienvenida {
                 let destino = unir_destino(&entrada_padre.text(), &entrada_subcarpeta.text());
                 let titulo = entrada_titulo.text().trim().to_string();
                 let nivel = entrada_nivel.text().trim().to_string();
-                let motor_txt = entrada_motor.text().trim().to_string();
-                let motor = if motor_txt.is_empty() {
-                    None
-                } else {
-                    Some(motor_txt)
+                let motor = match super::selectores::leer_motor(&entrada_motor) {
+                    Ok(ruta) => ruta,
+                    Err(error) => {
+                        err_lbl.set_text(&error);
+                        err_lbl.set_visible(true);
+                        return;
+                    }
                 };
 
                 if destino.is_empty() {
@@ -465,7 +477,7 @@ impl VistaDeBienvenida {
             vacio.add_css_class("tarjeta-proyecto");
             vacio.set_margin_top(12);
             let msg = if consulta.trim().is_empty() {
-                "Todavía no hay proyectos recientes. Crea un proyecto nuevo o abre la carpeta de ejemplo de escenario-engine."
+                "Aquí aparecerán tus proyectos. Para empezar, crea uno o abre la carpeta de un juego existente."
             } else {
                 "Ningún proyecto reciente coincide con tu búsqueda."
             };

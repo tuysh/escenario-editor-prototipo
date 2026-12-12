@@ -1,11 +1,4 @@
-//! Ventana principal del IDE inspirada en IntelliJ IDEA New UI con Codely Theme y JetBrains Mono.
-//!
-//! Estructura fiel al flujo de IntelliJ sin sacrificar RAM ni rendimiento:
-//! - Barra superior compacta con selector de proyecto/nivel y Run Widget (▶ Probar / 🐞 Depurar / ■).
-//! - Rieles laterales (Tool Window Stripes) para mostrar u ocultar Paleta, Inspector y Problemas.
-//! - Paneles redimensionables (`Paned`) y barra de pestañas con subrayado Codely (`#83a598`).
-//! - Barra de estado con alternador de variantes Codely, indicador de servidor y medidor de RAM.
-//! - Atajos de teclado: Ctrl+S, Ctrl+Z, Ctrl+Shift+Z, Alt+1..4, Alt+6, F5.
+//! Ventana principal, navegación por pestañas y paneles redimensionables.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -56,14 +49,13 @@ pub fn construir_y_mostrar_ventana(
     let barra_superior = GtkBox::new(Orientation::Horizontal, 8);
     barra_superior.add_css_class("barra-superior");
 
-    let marca = Label::new(Some("EE"));
-    marca.add_css_class("marca-ide");
+    let marca = super::estilos::emblema(32);
     marca.set_tooltip_text(Some("Escenario Editor — IDE liviano para Pardalis 3.0"));
 
     // Grupo de proyecto y nivel.
     let grupo_proyecto = GtkBox::new(Orientation::Horizontal, 4);
     grupo_proyecto.add_css_class("grupo-toolbar");
-    let btn_proyectos = Button::with_label("⌂ Proyectos");
+    let btn_proyectos = Button::with_label("Proyectos");
     btn_proyectos.set_tooltip_text(Some(
         "Volver a la ventana de bienvenida y proyectos recientes",
     ));
@@ -78,6 +70,10 @@ pub fn construir_y_mostrar_ventana(
     grupo_proyecto.append(&btn_proyectos);
     grupo_proyecto.append(&btn_abrir);
     grupo_proyecto.append(&btn_nuevo);
+    let nivel = Label::new(Some("Nivel"));
+    nivel.add_css_class("texto-migas");
+    nivel.set_margin_start(12);
+    grupo_proyecto.append(&nivel);
     grupo_proyecto.append(&combo_niveles);
     grupo_proyecto.append(&btn_nuevo_nivel);
 
@@ -90,24 +86,24 @@ pub fn construir_y_mostrar_ventana(
     grupo_edicion.add_css_class("grupo-toolbar");
     let btn_guardar = Button::with_label("Guardar");
     btn_guardar.set_tooltip_text(Some("Guardar todo (Ctrl+S)"));
-    let btn_deshacer = Button::with_label("↶");
+    let btn_deshacer = Button::from_icon_name("edit-undo-symbolic");
     btn_deshacer.set_tooltip_text(Some("Deshacer en mapa (Ctrl+Z)"));
-    let btn_rehacer = Button::with_label("↷");
+    let btn_rehacer = Button::from_icon_name("edit-redo-symbolic");
     btn_rehacer.set_tooltip_text(Some("Rehacer en mapa (Ctrl+Shift+Z)"));
-    let btn_validar = Button::with_label("✓ Validar");
+    let btn_validar = Button::with_label("Validar");
     btn_validar.set_tooltip_text(Some("Validar nivel y minijuegos"));
     grupo_edicion.append(&btn_guardar);
     grupo_edicion.append(&btn_deshacer);
     grupo_edicion.append(&btn_rehacer);
     grupo_edicion.append(&btn_validar);
 
-    // Run Widget estilo IntelliJ (▶ Probar / 🐞 Depurar / ■ Detener).
+    // Run Widget estilo IntelliJ (▶  Probar / Depurar / ■ Detener).
     let run_widget = GtkBox::new(Orientation::Horizontal, 4);
     run_widget.add_css_class("run-widget");
-    let btn_probar = Button::with_label("▶ Probar");
+    let btn_probar = Button::with_label("▶  Probar");
     btn_probar.add_css_class("accion-ejecutar");
     btn_probar.set_tooltip_text(Some("Iniciar servidor local y abrir el juego (F5)"));
-    let btn_depurar = Button::with_label("🐞 Depurar");
+    let btn_depurar = Button::with_label("Depurar");
     btn_depurar.add_css_class("accion-depurar");
     btn_depurar.set_tooltip_text(Some("Abrir con ?depurar y cámara libre (tecla C)"));
     let btn_detener = Button::with_label("■");
@@ -130,6 +126,8 @@ pub fn construir_y_mostrar_ventana(
     let estado_lienzo = Rc::new(RefCell::new(EstadoDelLienzo::default()));
     let cache_svg = Rc::new(CacheDeEscenasSvg::nueva());
     let stack_raiz = Stack::new();
+    stack_raiz.set_hhomogeneous(false);
+    stack_raiz.set_vhomogeneous(false);
     stack_raiz.set_hexpand(true);
     stack_raiz.set_vexpand(true);
     let bienvenida_slot: Rc<RefCell<Option<Rc<VistaDeBienvenida>>>> = Rc::new(RefCell::new(None));
@@ -144,59 +142,42 @@ pub fn construir_y_mostrar_ventana(
     };
 
     // -----------------------------------------------------------------
-    // 3. Cuerpo principal: [Riel Izq] [Workspace + Panel Inferior] [Riel Der]
+    // 3. Cuerpo principal y controles de paneles
     // -----------------------------------------------------------------
     let cuerpo = GtkBox::new(Orientation::Horizontal, 0);
     cuerpo.set_hexpand(true);
     cuerpo.set_vexpand(true);
 
-    // Riel lateral izquierdo (IntelliJ Left Tool Window Stripe).
-    let riel_izq = GtkBox::new(Orientation::Vertical, 4);
-    riel_izq.add_css_class("riel-herramientas");
+    // Las vistas y los paneles comparten una barra para dejar más espacio al mapa.
+    let btn_riel_paleta = crear_boton_riel("Paleta", "Mostrar u ocultar paleta y capas", true);
+    let btn_riel_inspector = crear_boton_riel("Inspector", "Mostrar u ocultar propiedades", true);
+    let btn_riel_problemas = crear_boton_riel("Consola", "Problemas y consola (Alt+6)", false);
 
-    let btn_riel_paleta = crear_boton_riel("◧", "Mostrar u ocultar Paleta y Capas", true);
-    let btn_riel_mapa = crear_boton_riel("🗺", "Mapa visual (Alt+1)", true);
-    let btn_riel_contenido = crear_boton_riel("📜", "Contenido y Mundo (Alt+2)", false);
-    let btn_riel_minijuegos = crear_boton_riel("🎮", "Editor de Minijuegos (Alt+3)", false);
-    let btn_riel_assets = crear_boton_riel("📦", "Assets y Publicación (Alt+4)", false);
-    let espaciador_riel = GtkBox::new(Orientation::Vertical, 0);
-    espaciador_riel.set_vexpand(true);
-    let btn_riel_problemas = crear_boton_riel("⚠", "Mostrar u ocultar Problemas y Consola (Alt+6)", true);
-
-    riel_izq.append(&btn_riel_paleta);
-    riel_izq.append(&btn_riel_mapa);
-    riel_izq.append(&btn_riel_contenido);
-    riel_izq.append(&btn_riel_minijuegos);
-    riel_izq.append(&btn_riel_assets);
-    riel_izq.append(&espaciador_riel);
-    riel_izq.append(&btn_riel_problemas);
-
-    // Riel lateral derecho (IntelliJ Right Tool Window Stripe).
-    let riel_der = GtkBox::new(Orientation::Vertical, 4);
-    riel_der.add_css_class("riel-herramientas-der");
-    let btn_riel_inspector = crear_boton_riel("⚙", "Mostrar u ocultar Inspector de Propiedades", true);
-    riel_der.append(&btn_riel_inspector);
-
-    // -----------------------------------------------------------------
-    // 4. Barra de pestañas estilo IntelliJ EditorTabs + Stack de vistas
-    // -----------------------------------------------------------------
     let zona_editor = GtkBox::new(Orientation::Vertical, 0);
     zona_editor.set_hexpand(true);
     zona_editor.set_vexpand(true);
 
     let barra_pestanas = GtkBox::new(Orientation::Horizontal, 2);
     barra_pestanas.add_css_class("barra-pestanas");
-    let tab_mapa = crear_pestana_editor("mapa.tmj", true);
-    let tab_contenido = crear_pestana_editor("contenido.json", false);
-    let tab_minijuegos = crear_pestana_editor("minijuegos/", false);
-    let tab_assets = crear_pestana_editor("assets & publicar", false);
+    let tab_mapa = crear_pestana_editor("Mapa", true);
+    let tab_contenido = crear_pestana_editor("Contenido", false);
+    let tab_minijuegos = crear_pestana_editor("Minijuegos", false);
+    let tab_assets = crear_pestana_editor("Recursos y publicación", false);
     barra_pestanas.append(&tab_mapa);
     barra_pestanas.append(&tab_contenido);
     barra_pestanas.append(&tab_minijuegos);
     barra_pestanas.append(&tab_assets);
+    let espacio = GtkBox::new(Orientation::Horizontal, 0);
+    espacio.set_hexpand(true);
+    barra_pestanas.append(&espacio);
+    barra_pestanas.append(&btn_riel_paleta);
+    barra_pestanas.append(&btn_riel_inspector);
+    barra_pestanas.append(&btn_riel_problemas);
     zona_editor.append(&barra_pestanas);
 
     let stack_vistas = Stack::new();
+    stack_vistas.set_hhomogeneous(false);
+    stack_vistas.set_vhomogeneous(false);
     stack_vistas.set_hexpand(true);
     stack_vistas.set_vexpand(true);
 
@@ -208,8 +189,9 @@ pub fn construir_y_mostrar_ventana(
         Rc::clone(&disparar_refresco),
     );
     let obtener_centro_mapa: Rc<dyn Fn() -> Punto2D> = {
+        let area = lienzo.clone();
         let est = Rc::clone(&estado_lienzo);
-        Rc::new(move || est.borrow().pantalla_a_mapa(360.0, 240.0))
+        Rc::new(move || est.borrow().pantalla_a_mapa(area.width() as f64 / 2.0, area.height() as f64 / 2.0))
     };
 
     // Tool Window izquierda: Paleta + Capas arriba y Assets estilo Godot abajo.
@@ -217,7 +199,7 @@ pub fn construir_y_mostrar_ventana(
     toolwindow_paleta.add_css_class("panel-toolwindow");
     toolwindow_paleta.set_width_request(258);
 
-    let (cab_paleta, btn_ocultar_paleta) = crear_cabecera_toolwindow("Paleta y Assets", "arrastra al mapa");
+    let (cab_paleta, btn_ocultar_paleta) = crear_cabecera_toolwindow("Paleta", "Arrastra al mapa");
     toolwindow_paleta.append(&cab_paleta);
 
     let contenido_paleta = GtkBox::new(Orientation::Vertical, 3);
@@ -232,7 +214,16 @@ pub fn construir_y_mostrar_ventana(
     contenido_paleta.append(&lbl_piezas);
 
     for &pieza in PiezaDePaleta::TODAS {
-        let boton = Button::with_label(pieza.etiqueta());
+        let boton = Button::new();
+        let fila = GtkBox::new(Orientation::Horizontal, 8);
+        let nombre = Label::new(Some(pieza.etiqueta()));
+        nombre.set_hexpand(true);
+        nombre.set_xalign(0.0);
+        let asa = Label::new(Some("⠿"));
+        asa.add_css_class("texto-migas");
+        fila.append(&nombre);
+        fila.append(&asa);
+        boton.set_child(Some(&fila));
         boton.add_css_class("pieza-paleta");
         boton.add_css_class(clase_css_pieza(pieza));
 
@@ -246,10 +237,10 @@ pub fn construir_y_mostrar_ventana(
         boton.add_controller(fuente_arrastre);
 
         let ctrl = Rc::clone(&controlador);
-        let est = Rc::clone(&estado_lienzo);
+        let centro_actual = Rc::clone(&obtener_centro_mapa);
         let notificar = Rc::clone(&disparar_refresco);
         boton.connect_clicked(move |_| {
-            let centro = est.borrow().pantalla_a_mapa(360.0, 240.0);
+            let centro = centro_actual();
             let agregado = {
                 ctrl.borrow_mut()
                     .soltar_pieza_en_mapa(pieza, centro)
@@ -285,7 +276,7 @@ pub fn construir_y_mostrar_ventana(
     );
     let caja_dock_assets = GtkBox::new(Orientation::Vertical, 2);
     caja_dock_assets.set_vexpand(true);
-    let lbl_dock_assets = Label::new(Some("ASSETS (ESTILO GODOT)"));
+    let lbl_dock_assets = Label::new(Some("RECURSOS DEL NIVEL"));
     lbl_dock_assets.add_css_class("titulo-seccion");
     lbl_dock_assets.set_halign(gtk4::Align::Start);
     lbl_dock_assets.set_margin_top(6);
@@ -314,12 +305,13 @@ pub fn construir_y_mostrar_ventana(
     let lbl_migas = Label::new(Some("Sin proyecto › mapa.tmj"));
     lbl_migas.add_css_class("texto-migas");
     lbl_migas.set_hexpand(true);
+    lbl_migas.set_ellipsize(gtk4::pango::EllipsizeMode::Middle);
     lbl_migas.set_halign(gtk4::Align::Start);
 
     let btn_zoom_menos = Button::with_label("−");
     let btn_zoom_mas = Button::with_label("+");
-    let btn_centrar = Button::with_label("⌖ Centrar");
-    let lbl_grid = Label::new(Some("⊞"));
+    let btn_centrar = Button::with_label("Ajustar");
+    let lbl_grid = Label::new(Some("Rejilla"));
     lbl_grid.add_css_class("texto-migas");
     let spin_grid = SpinButton::with_range(0.0, 128.0, 5.0);
     spin_grid.set_value(10.0);
@@ -336,7 +328,7 @@ pub fn construir_y_mostrar_ventana(
         let est = Rc::clone(&estado_lienzo);
         let l = lienzo.clone();
         btn_zoom_mas.connect_clicked(move |_| {
-            est.borrow_mut().ajustar_zoom(1.2);
+            est.borrow_mut().ajustar_zoom(1.2, l.width(), l.height());
             l.queue_draw();
         });
     }
@@ -344,7 +336,7 @@ pub fn construir_y_mostrar_ventana(
         let est = Rc::clone(&estado_lienzo);
         let l = lienzo.clone();
         btn_zoom_menos.connect_clicked(move |_| {
-            est.borrow_mut().ajustar_zoom(0.83);
+            est.borrow_mut().ajustar_zoom(1.0 / 1.2, l.width(), l.height());
             l.queue_draw();
         });
     }
@@ -372,16 +364,15 @@ pub fn construir_y_mostrar_ventana(
     let toolwindow_inspector = GtkBox::new(Orientation::Vertical, 0);
     toolwindow_inspector.add_css_class("panel-toolwindow");
     toolwindow_inspector.set_width_request(280);
-    let (cab_inspector, btn_ocultar_inspector) = crear_cabecera_toolwindow("Inspector", "propiedades");
+    let (cab_inspector, btn_ocultar_inspector) = crear_cabecera_toolwindow("Inspector", "");
     toolwindow_inspector.append(&cab_inspector);
 
     let caja_inspector = GtkBox::new(Orientation::Vertical, 6);
-    caja_inspector.set_margin_top(6);
-    caja_inspector.set_margin_bottom(10);
-    caja_inspector.set_margin_start(10);
-    caja_inspector.set_margin_end(10);
+    caja_inspector.add_css_class("inspector");
     let scroll_inspector = ScrolledWindow::new();
     scroll_inspector.set_vexpand(true);
+    scroll_inspector.set_min_content_width(250);
+    scroll_inspector.set_min_content_height(120);
     scroll_inspector.set_child(Some(&caja_inspector));
     toolwindow_inspector.append(&scroll_inspector);
 
@@ -412,7 +403,18 @@ pub fn construir_y_mostrar_ventana(
         Rc::clone(&controlador),
         Rc::clone(&disparar_refresco),
     );
+    let aplicar_borradores: Rc<dyn Fn() -> Result<(), String>> = {
+        let ctrl = controlador.clone();
+        let contenido = vista_contenido.clone();
+        let minijuegos = vista_minijuegos.clone();
+        Rc::new(move || {
+            let mut c = ctrl.borrow_mut();
+            contenido.aplicar_pendiente(&mut c)?;
+            minijuegos.guardar_pendiente(&mut c)
+        })
+    };
     let vista_assets = VistaDeAssetsYPublicacion::nueva(
+        aplicar_borradores.clone(),
         ventana.upcast_ref::<Window>(),
         Rc::clone(&controlador),
         Rc::clone(&disparar_refresco),
@@ -455,12 +457,12 @@ pub fn construir_y_mostrar_ventana(
     paned_vertical.set_start_child(Some(&zona_editor));
     paned_vertical.set_end_child(Some(&toolwindow_inferior));
     paned_vertical.set_resize_start_child(true);
+    paned_vertical.set_shrink_start_child(false);
     paned_vertical.set_resize_end_child(false);
     paned_vertical.set_position(610);
 
-    cuerpo.append(&riel_izq);
     cuerpo.append(&paned_vertical);
-    cuerpo.append(&riel_der);
+    toolwindow_inferior.set_visible(false);
     raiz.append(&cuerpo);
 
     // -----------------------------------------------------------------
@@ -472,21 +474,19 @@ pub fn construir_y_mostrar_ventana(
     let lbl_estado_proyecto = Label::new(Some("Sin proyecto abierto"));
     lbl_estado_proyecto.add_css_class("texto-estado");
     lbl_estado_proyecto.set_hexpand(true);
+    lbl_estado_proyecto.set_ellipsize(gtk4::pango::EllipsizeMode::Middle);
     lbl_estado_proyecto.set_halign(gtk4::Align::Start);
 
-    let btn_estado_problemas = Button::with_label("✓ 0 errores  ⚠ 0");
+    let btn_estado_problemas = Button::with_label("Sin problemas");
     btn_estado_problemas.add_css_class("boton-estado");
     btn_estado_problemas.set_tooltip_text(Some("Mostrar u ocultar panel de Problemas (Alt+6)"));
 
-    let lbl_estado_servidor = Label::new(Some("○ Detenido"));
+    let lbl_estado_servidor = Label::new(Some("Servidor inactivo"));
     lbl_estado_servidor.add_css_class("texto-estado");
 
     let btn_tema = Button::with_label("Tema: Codely");
     btn_tema.add_css_class("boton-estado");
     btn_tema.set_tooltip_text(Some("Cambiar variante de Codely Theme (Codely / Dark / Blue)"));
-
-    let lbl_fuente = Label::new(Some("JetBrains Mono"));
-    lbl_fuente.add_css_class("texto-estado");
 
     let lbl_estado_ram = Label::new(Some("RAM —"));
     lbl_estado_ram.add_css_class("insignia-ram");
@@ -496,7 +496,6 @@ pub fn construir_y_mostrar_ventana(
     barra_estado.append(&btn_estado_problemas);
     barra_estado.append(&lbl_estado_servidor);
     barra_estado.append(&btn_tema);
-    barra_estado.append(&lbl_fuente);
     barra_estado.append(&lbl_estado_ram);
     raiz.append(&barra_estado);
 
@@ -506,35 +505,36 @@ pub fn construir_y_mostrar_ventana(
     let cambiar_vista: Rc<dyn Fn(&str)> = {
         let stack = stack_vistas.clone();
         let tabs = [
-            ("mapa", tab_mapa.clone(), btn_riel_mapa.clone()),
-            ("contenido", tab_contenido.clone(), btn_riel_contenido.clone()),
-            ("minijuegos", tab_minijuegos.clone(), btn_riel_minijuegos.clone()),
-            ("assets", tab_assets.clone(), btn_riel_assets.clone()),
+            ("mapa", tab_mapa.clone()),
+            ("contenido", tab_contenido.clone()),
+            ("minijuegos", tab_minijuegos.clone()),
+            ("assets", tab_assets.clone()),
         ];
+        let paleta = btn_riel_paleta.clone();
+        let inspector = btn_riel_inspector.clone();
         Rc::new(move |nombre: &str| {
             stack.set_visible_child_name(nombre);
-            for (clave, tab, riel) in &tabs {
+            paleta.set_visible(nombre == "mapa");
+            inspector.set_visible(nombre == "mapa");
+            for (clave, tab) in &tabs {
                 if *clave == nombre {
                     tab.add_css_class("activa");
-                    riel.add_css_class("activo");
                 } else {
                     tab.remove_css_class("activa");
-                    riel.remove_css_class("activo");
                 }
             }
         })
     };
 
-    for (nombre, tab, riel) in [
-        ("mapa", &tab_mapa, &btn_riel_mapa),
-        ("contenido", &tab_contenido, &btn_riel_contenido),
-        ("minijuegos", &tab_minijuegos, &btn_riel_minijuegos),
-        ("assets", &tab_assets, &btn_riel_assets),
+    for (nombre, tab, atajo) in [
+        ("mapa", &tab_mapa, "Alt+1"),
+        ("contenido", &tab_contenido, "Alt+2"),
+        ("minijuegos", &tab_minijuegos, "Alt+3"),
+        ("assets", &tab_assets, "Alt+4"),
     ] {
-        let cb1 = Rc::clone(&cambiar_vista);
-        tab.connect_clicked(move |_| cb1(nombre));
-        let cb2 = Rc::clone(&cambiar_vista);
-        riel.connect_clicked(move |_| cb2(nombre));
+        tab.set_tooltip_text(Some(atajo));
+        let cambiar = Rc::clone(&cambiar_vista);
+        tab.connect_clicked(move |_| cambiar(nombre));
     }
 
     // Toggles de Tool Windows (Paleta, Inspector, Problemas).
@@ -744,12 +744,14 @@ pub fn construir_y_mostrar_ventana(
             btn_reh.set_sensitive(puede_reh);
 
             *bloq.borrow_mut() = true;
-            let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
-            combo_ref.set_model(Some(&StringList::new(&refs)));
-            if !ids.is_empty() {
+            if *ids_ref.borrow() != ids {
+                let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
+                combo_ref.set_model(Some(&StringList::new(&refs)));
+                *ids_ref.borrow_mut() = ids;
+            }
+            if combo_ref.selected() != indice_activo && !ids_ref.borrow().is_empty() {
                 combo_ref.set_selected(indice_activo);
             }
-            *ids_ref.borrow_mut() = ids;
             *bloq.borrow_mut() = false;
 
             consola_ref.buffer().set_text(&lineas.join("\n"));
@@ -760,13 +762,13 @@ pub fn construir_y_mostrar_ventana(
             btn_prob.remove_css_class("insignia-error");
             btn_prob.remove_css_class("insignia-advertencia");
             if errores > 0 {
-                btn_prob.set_label(&format!("✗ {errores} errores  ⚠ {advertencias}"));
+                btn_prob.set_label(&format!("{errores} errores   ·   {advertencias} avisos"));
                 btn_prob.add_css_class("insignia-error");
             } else if advertencias > 0 {
-                btn_prob.set_label(&format!("✓ 0 errores  ⚠ {advertencias}"));
+                btn_prob.set_label(&format!("0 errores   ·   {advertencias} avisos"));
                 btn_prob.add_css_class("insignia-advertencia");
             } else {
-                btn_prob.set_label("✓ 0 errores  ⚠ 0");
+                btn_prob.set_label("Sin problemas");
                 btn_prob.add_css_class("insignia-ok");
             }
 
@@ -776,7 +778,7 @@ pub fn construir_y_mostrar_ventana(
                 lbl_srv.add_css_class("insignia-ok");
                 btn_det.set_sensitive(true);
             } else {
-                lbl_srv.set_text("○ Detenido");
+                lbl_srv.set_text("Servidor inactivo");
                 btn_det.set_sensitive(false);
             }
 
@@ -799,12 +801,26 @@ pub fn construir_y_mostrar_ventana(
         let notificar = Rc::clone(&disparar_refresco);
         let bloq = Rc::clone(&bloqueando_combo);
         let ids_ref = Rc::clone(&ids_en_combo);
+        let contenido = vista_contenido.clone();
+        let padre = ventana.downgrade();
         combo_niveles.connect_selected_notify(move |combo| {
             if *bloq.borrow() {
                 return;
             }
             let idx = combo.selected() as usize;
-            if let Some(id) = ids_ref.borrow().get(idx).cloned() {
+            let id = ids_ref.borrow().get(idx).cloned();
+            if let Some(id) = id {
+                if ctrl.borrow().id_nivel_activo() == Some(id.as_str()) {
+                    return;
+                }
+                let aplicar = contenido.aplicar_pendiente(&mut ctrl.borrow_mut());
+                if let Err(error) = aplicar {
+                    notificar();
+                    if let Some(ventana) = padre.upgrade() {
+                        mostrar_error(&ventana, &error);
+                    }
+                    return;
+                }
                 let seleccionado = { ctrl.borrow_mut().seleccionar_nivel(&id).is_ok() };
                 if seleccionado {
                     notificar();
@@ -813,12 +829,46 @@ pub fn construir_y_mostrar_ventana(
         });
     }
 
+    let cambios_pendientes: Rc<dyn Fn() -> bool> = {
+        let ctrl = controlador.clone();
+        let contenido = vista_contenido.clone();
+        let mini = vista_minijuegos.clone();
+        Rc::new(move || contenido.pendiente() || mini.pendiente() ||
+            ctrl.borrow().proyecto().is_some_and(|p| p.niveles.values().any(|n| n.modificado)))
+    };
+    {
+        let cambios = cambios_pendientes.clone();
+        ventana.connect_close_request(move |win| {
+            if !cambios() { return glib::Propagation::Proceed; }
+            let dialogo = gtk4::AlertDialog::builder()
+                .message("Hay cambios sin guardar")
+                .buttons(["Volver al editor", "Descartar y cerrar"])
+                .cancel_button(0).default_button(0).build();
+            let padre = win.downgrade();
+            dialogo.choose(Some(win), None::<&gio::Cancellable>, move |respuesta| {
+                if let (Ok(1), Some(win)) = (respuesta, padre.upgrade()) { win.destroy(); }
+            });
+            glib::Propagation::Stop
+        });
+    }
+    let puede_salir = {
+        let padre = ventana.downgrade();
+        move || {
+            if !cambios_pendientes() { return true; }
+            if let Some(win) = padre.upgrade() {
+                mostrar_error(&win, "Guarda los cambios con Ctrl+S antes de cambiar de proyecto.");
+            }
+            false
+        }
+    };
     {
         let stack_ref = stack_raiz.clone();
         let vb = Rc::clone(&vista_bienvenida);
         let ctrl = Rc::clone(&controlador);
         let entrar = Rc::clone(&al_entrar_al_editor);
+        let comprobar = puede_salir.clone();
         btn_proyectos.connect_clicked(move |_| {
+            if !comprobar() { return; }
             vb.refrescar_lista(Rc::clone(&ctrl), Rc::clone(&entrar));
             vb.mostrar_pagina("recientes");
             stack_ref.set_visible_child_name("bienvenida");
@@ -830,7 +880,9 @@ pub fn construir_y_mostrar_ventana(
         let vb = Rc::clone(&vista_bienvenida);
         let ctrl = Rc::clone(&controlador);
         let entrar = Rc::clone(&al_entrar_al_editor);
+        let comprobar = puede_salir.clone();
         btn_nuevo.connect_clicked(move |_| {
+            if !comprobar() { return; }
             vb.refrescar_lista(Rc::clone(&ctrl), Rc::clone(&entrar));
             vb.mostrar_pagina("nuevo");
             stack_ref.set_visible_child_name("bienvenida");
@@ -842,7 +894,9 @@ pub fn construir_y_mostrar_ventana(
         let notificar = Rc::clone(&disparar_refresco);
         let win_ref = ventana.clone();
         let stack_ref = stack_raiz.clone();
+        let comprobar = puede_salir.clone();
         btn_abrir.connect_clicked(move |_| {
+            if !comprobar() { return; }
             let dialogo = FileDialog::builder()
                 .title("Abrir carpeta de proyecto o ejemplo de escenario-engine")
                 .build();
@@ -874,11 +928,14 @@ pub fn construir_y_mostrar_ventana(
     {
         let ctrl = Rc::clone(&controlador);
         let notificar = Rc::clone(&disparar_refresco);
+        let aplicar = aplicar_borradores.clone();
+        let padre = ventana.downgrade();
         btn_guardar.connect_clicked(move |_| {
-            let res = { ctrl.borrow_mut().guardar_todo() };
+            let res = aplicar().and_then(|_| ctrl.borrow_mut().guardar_todo());
             if let Err(err) = res {
                 ctrl.borrow_mut()
                     .registrar_mensaje(format!("Error al guardar: {err}"));
+                if let Some(win) = padre.upgrade() { mostrar_error(&win, &err); }
             }
             notificar();
         });
@@ -888,7 +945,12 @@ pub fn construir_y_mostrar_ventana(
         let ctrl = Rc::clone(&controlador);
         let notificar = Rc::clone(&disparar_refresco);
         let win_ref = ventana.clone();
+        let contenido = vista_contenido.clone();
         btn_nuevo_nivel.connect_clicked(move |_| {
+            if let Err(err) = contenido.aplicar_pendiente(&mut ctrl.borrow_mut()) {
+                mostrar_error(&win_ref, &err);
+                return;
+            }
             mostrar_dialogo_nuevo_nivel(&win_ref, Rc::clone(&ctrl), Rc::clone(&notificar));
         });
     }
@@ -916,7 +978,12 @@ pub fn construir_y_mostrar_ventana(
     {
         let ctrl = Rc::clone(&controlador);
         let notificar = Rc::clone(&disparar_refresco);
+        let consola = toolwindow_inferior.clone();
+        let mostrar = btn_riel_problemas.clone();
         btn_validar.connect_clicked(move |_| {
+            if !consola.is_visible() {
+                mostrar.emit_clicked();
+            }
             let res = { ctrl.borrow_mut().validar_nivel_activo() };
             {
                 ctrl.borrow_mut().registrar_mensaje(format!(
@@ -928,26 +995,26 @@ pub fn construir_y_mostrar_ventana(
             notificar();
         });
     }
-    {
+    for (boton, depurar) in [(&btn_probar, false), (&btn_depurar, true)] {
         let ctrl = Rc::clone(&controlador);
         let notificar = Rc::clone(&disparar_refresco);
-        btn_probar.connect_clicked(move |_| {
-            let res = { ctrl.borrow_mut().ejecutar_prueba(false) };
-            if let Err(err) = res {
-                ctrl.borrow_mut()
-                    .registrar_mensaje(format!("Error al iniciar prueba: {err}"));
-            }
-            notificar();
-        });
-    }
-    {
-        let ctrl = Rc::clone(&controlador);
-        let notificar = Rc::clone(&disparar_refresco);
-        btn_depurar.connect_clicked(move |_| {
-            let res = { ctrl.borrow_mut().ejecutar_prueba(true) };
-            if let Err(err) = res {
-                ctrl.borrow_mut()
-                    .registrar_mensaje(format!("Error al iniciar modo depuración: {err}"));
+        let cambiar = Rc::clone(&cambiar_vista);
+        let padre = ventana.downgrade();
+        let aplicar = aplicar_borradores.clone();
+        boton.connect_clicked(move |_| {
+            let resultado = aplicar().and_then(|_| ctrl.borrow_mut().ejecutar_prueba(depurar));
+            if let Err(error) = resultado {
+                ctrl.borrow_mut().registrar_mensaje(format!("Error al iniciar prueba: {error}"));
+                if ctrl.borrow().proyecto().is_some_and(|p| p.configuracion.ruta_motor_local.is_none()) {
+                    cambiar("assets");
+                }
+                if let Some(ventana) = padre.upgrade() {
+                    gtk4::AlertDialog::builder()
+                        .message("No se pudo iniciar el juego")
+                        .detail(error.chars().take(600).collect::<String>())
+                        .build()
+                        .show(Some(&ventana));
+                }
             }
             notificar();
         });
@@ -966,18 +1033,24 @@ pub fn construir_y_mostrar_ventana(
     {
         let ctrl = Rc::clone(&controlador);
         let notificar = Rc::clone(&disparar_refresco);
+        let probar = btn_probar.clone();
+        let guardar = btn_guardar.clone();
         let cambiar = Rc::clone(&cambiar_vista);
         let panel_inf = toolwindow_inferior.clone();
         let riel_inf = btn_riel_problemas.clone();
+        let vistas = stack_vistas.clone();
         control_teclas.connect_key_pressed(move |_ec, tecla, _codigo, modifs| {
             let ctrl_pulsado = modifs.contains(gdk::ModifierType::CONTROL_MASK);
             let shift_pulsado = modifs.contains(gdk::ModifierType::SHIFT_MASK);
             let alt_pulsado = modifs.contains(gdk::ModifierType::ALT_MASK);
 
             if ctrl_pulsado && (tecla == gdk::Key::s || tecla == gdk::Key::S) {
-                let _ = { ctrl.borrow_mut().guardar_todo() };
-                notificar();
+                guardar.emit_clicked();
                 return glib::Propagation::Stop;
+            }
+            if ctrl_pulsado && (tecla == gdk::Key::z || tecla == gdk::Key::Z)
+                && vistas.visible_child_name().as_deref() != Some("mapa") {
+                return glib::Propagation::Proceed;
             }
             if ctrl_pulsado && shift_pulsado && (tecla == gdk::Key::z || tecla == gdk::Key::Z) {
                 let hecho = { ctrl.borrow_mut().rehacer_mapa() };
@@ -1025,8 +1098,7 @@ pub fn construir_y_mostrar_ventana(
                 }
             }
             if tecla == gdk::Key::F5 {
-                let _ = { ctrl.borrow_mut().ejecutar_prueba(false) };
-                notificar();
+                probar.emit_clicked();
                 return glib::Propagation::Stop;
             }
             glib::Propagation::Proceed
@@ -1207,4 +1279,12 @@ fn mostrar_dialogo_nuevo_nivel(
 
     dialogo.set_child(Some(&caja));
     dialogo.present();
+}
+
+fn mostrar_error(ventana: &ApplicationWindow, error: &str) {
+    gtk4::AlertDialog::builder()
+        .message("No se pudo completar la acción")
+        .detail(error)
+        .build()
+        .show(Some(ventana));
 }

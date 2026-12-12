@@ -35,6 +35,8 @@ use crate::dominio::mapa::{
 #[derive(Debug, Clone)]
 pub struct EstadoDelLienzo {
     pub zoom: f64,
+    ajuste_automatico: bool,
+    ultimo_nivel: String,
     pub desplazamiento_x: f64,
     pub desplazamiento_y: f64,
     pub tema: VarianteDeTemaCodely,
@@ -62,6 +64,8 @@ impl Default for EstadoDelLienzo {
     fn default() -> Self {
         Self {
             zoom: 0.55,
+            ajuste_automatico: true,
+            ultimo_nivel: String::new(),
             desplazamiento_x: 32.0,
             desplazamiento_y: 36.0,
             tema: VarianteDeTemaCodely::Codely,
@@ -78,14 +82,25 @@ impl EstadoDelLienzo {
         )
     }
 
-    pub fn ajustar_zoom(&mut self, factor: f64) {
-        self.zoom = (self.zoom * factor).clamp(0.2, 2.5);
+    pub fn ajustar_zoom(&mut self, factor: f64, ancho: i32, alto: i32) {
+        let (x, y) = (ancho as f64 / 2.0, alto as f64 / 2.0);
+        let centro = self.pantalla_a_mapa(x, y);
+        self.ajuste_automatico = false;
+        self.zoom = (self.zoom * factor).clamp(0.02, 3.0);
+        self.desplazamiento_x = x - centro.x * self.zoom;
+        self.desplazamiento_y = y - centro.y * self.zoom;
     }
 
     pub fn centrar(&mut self) {
-        self.zoom = 0.55;
-        self.desplazamiento_x = 32.0;
-        self.desplazamiento_y = 36.0;
+        self.ajuste_automatico = true;
+    }
+
+    fn encuadrar(&mut self, mapa: &MapaDelNivel, ancho: f64, alto: f64) {
+        let w = mapa.ancho_en_pixeles().max(1.0);
+        let h = mapa.alto_en_pixeles().max(1.0);
+        self.zoom = ((ancho - 48.0) / w).min((alto - 72.0) / h).clamp(0.01, 2.0);
+        self.desplazamiento_x = (ancho - w * self.zoom) / 2.0;
+        self.desplazamiento_y = (alto - h * self.zoom - 22.0) / 2.0;
     }
 }
 
@@ -100,8 +115,8 @@ pub fn crear_lienzo_mapa(
     area.set_hexpand(true);
     area.set_vexpand(true);
     area.set_focusable(true);
-    area.set_content_width(640);
-    area.set_content_height(420);
+    area.set_content_width(400);
+    area.set_content_height(280);
 
     // 1. Dibujo vectorial Cairo bajo demanda.
     {
@@ -110,7 +125,16 @@ pub fn crear_lienzo_mapa(
         let cache = Rc::clone(&cache_svg);
         area.set_draw_func(move |_area, cr, ancho, alto| {
             let c = ctrl.borrow();
-            let est = estado.borrow();
+            let mut est = estado.borrow_mut();
+            if let Some(nivel) = c.nivel_activo() {
+                if est.ultimo_nivel != nivel.id {
+                    est.ultimo_nivel.clone_from(&nivel.id);
+                    est.centrar();
+                }
+                if est.ajuste_automatico {
+                    est.encuadrar(&nivel.mapa, ancho as f64, alto as f64);
+                }
+            }
             dibujar_escenario(cr, ancho as f64, alto as f64, &c, &est, &cache);
         });
     }
@@ -277,6 +301,7 @@ pub fn crear_lienzo_mapa(
                     desplazamiento_inicial_x,
                     desplazamiento_inicial_y,
                 } => {
+                    est.ajuste_automatico = false;
                     est.desplazamiento_x = desplazamiento_inicial_x + dx_pantalla;
                     est.desplazamiento_y = desplazamiento_inicial_y + dy_pantalla;
                     area_ref.queue_draw();
@@ -345,7 +370,7 @@ pub fn crear_lienzo_mapa(
         let area_ref = area.clone();
         control_rueda.connect_scroll(move |_ctrl, _dx, dy| {
             let factor = if dy < 0.0 { 1.12 } else { 0.89 };
-            estado.borrow_mut().ajustar_zoom(factor);
+            estado.borrow_mut().ajustar_zoom(factor, area_ref.width(), area_ref.height());
             area_ref.queue_draw();
             glib::Propagation::Stop
         });
@@ -435,13 +460,13 @@ fn dibujar_escenario(
 
     let y_pill = (alto - 32.0).max(8.0);
     cr.set_source_rgba(exterior.0, exterior.1, exterior.2, 0.88);
-    cr.rectangle(10.0, y_pill, 520.0, 22.0);
+    cr.rectangle(10.0, y_pill, 260.0, 22.0);
     let _ = cr.fill();
-    cr.set_source_rgb(0.659, 0.600, 0.518);
+    cr.set_source_rgb(0.69, 0.76, 0.84);
     cr.set_font_size(11.5);
     cr.move_to(18.0, y_pill + 15.0);
     let _ = cr.show_text(&format!(
-        "Mapa {}×{}px | Zoom {:.0}% | Cuadrícula {:.0}px | Arrastra assets desde el dock",
+        "{} × {} px    ·    {:.0}%    ·    Rejilla {:.0} px",
         mapa.ancho_en_pixeles() as i64,
         mapa.alto_en_pixeles() as i64,
         estado.zoom * 100.0,
@@ -925,4 +950,35 @@ fn dibujar_etiqueta(cr: &cairo::Context, x: f64, y: f64, texto: &str) {
     cr.set_source_rgb(0.922, 0.859, 0.698);
     cr.move_to(x, y);
     let _ = cr.show_text(texto);
+}
+
+#[cfg(test)]
+mod pruebas_de_vista {
+    use super::*;
+
+    #[test]
+    fn ajustar_deja_el_mapa_completo_dentro_de_la_vista() {
+        let mapa = MapaDelNivel::nuevo_base();
+        let mut vista = EstadoDelLienzo::default();
+        for (ancho, alto) in [(440., 600.), (1000., 300.)] {
+            vista.encuadrar(&mapa, ancho, alto);
+            let sup = vista.pantalla_a_mapa(0., 0.);
+            let inf = vista.pantalla_a_mapa(ancho, alto);
+            assert!(sup.x < 0. && sup.y < 0.);
+            assert!(inf.x > mapa.ancho_en_pixeles() && inf.y > mapa.alto_en_pixeles());
+        }
+    }
+
+    #[test]
+    fn ampliar_conserva_el_punto_central_y_suspende_el_ajuste() {
+        let mut vista = EstadoDelLienzo::default();
+        let centro = vista.pantalla_a_mapa(400., 250.);
+        vista.ajustar_zoom(1.2, 800, 500);
+        let nuevo = vista.pantalla_a_mapa(400., 250.);
+        assert!((nuevo.x - centro.x).abs() < 1e-6);
+        assert!((nuevo.y - centro.y).abs() < 1e-6);
+        assert!(!vista.ajuste_automatico);
+        vista.centrar();
+        assert!(vista.ajuste_automatico);
+    }
 }

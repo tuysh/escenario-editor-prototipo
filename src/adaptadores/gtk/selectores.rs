@@ -106,3 +106,94 @@ where
         }
     });
 }
+
+/// El instalador trabaja fuera del hilo de GTK y termina antes de habilitar el guardado.
+pub fn selector_motor(ventana: &Window, guardar: &Button) -> (GtkBox, Entry) {
+    use crate::adaptadores::sistema::motor;
+    let panel = GtkBox::new(Orientation::Vertical, 6);
+    let (fila, entrada) = crear_selector_de_carpeta(
+        ventana,
+        &motor::instalado().unwrap_or_default(),
+        "Carpeta de escenario-engine",
+        "Elegir motor local",
+    );
+    let acciones = GtkBox::new(Orientation::Horizontal, 6);
+    let descargar = Button::with_label("Descargar motor");
+    let preparar = Button::with_label("Instalar dependencias");
+    preparar.set_tooltip_text(Some(
+        "Ejecuta bun install con el archivo de bloqueo y sin scripts en la carpeta elegida",
+    ));
+    let estado = gtk4::Label::new(None);
+    estado.set_xalign(0.0);
+    estado.set_wrap(true);
+    estado.set_max_width_chars(48);
+    match motor::bun() {
+        Ok(ruta) => {
+            let version = std::process::Command::new(&ruta).arg("--version").output();
+            match version {
+                Ok(salida) if salida.status.success() => estado.set_text(&format!(
+                    "Bun {} · Listo para compilar",
+                    String::from_utf8_lossy(&salida.stdout).trim()
+                )),
+                _ => {
+                    estado.set_text("No se pudo ejecutar Bun. Comprueba el binario y sus permisos.")
+                }
+            }
+            estado.set_tooltip_text(Some(&ruta.to_string_lossy()));
+        }
+        Err(error) => estado.set_text(&error),
+    }
+    acciones.append(&descargar);
+    acciones.append(&preparar);
+    panel.append(&fila);
+    panel.append(&acciones);
+    panel.append(&estado);
+    for (boton, descarga) in [(descargar, true), (preparar, false)] {
+        let widgets = (
+            panel.clone(),
+            entrada.clone(),
+            estado.clone(),
+            guardar.clone(),
+        );
+        boton.connect_clicked(move |_| {
+            let (panel, entrada, estado, guardar) = widgets.clone();
+            let ruta = entrada.text().trim().to_owned();
+            panel.set_sensitive(false);
+            guardar.set_sensitive(false);
+            estado.set_text(if descarga {
+                "Descargando y preparando el motor…"
+            } else {
+                "Instalando dependencias…"
+            });
+            gtk4::glib::spawn_future_local(async move {
+                let trabajo = gio::spawn_blocking(move || {
+                    if descarga {
+                        motor::descargar()
+                    } else {
+                        motor::preparar(&ruta)
+                    }
+                })
+                .await;
+                match trabajo {
+                    Ok(Ok(ruta)) => {
+                        entrada.set_text(&ruta);
+                        estado.set_text("Motor listo. Confirma la selección para usarlo.");
+                    }
+                    Ok(Err(error)) => estado.set_text(&error),
+                    Err(_) => estado.set_text("Se interrumpió la instalación."),
+                }
+                panel.set_sensitive(true);
+                guardar.set_sensitive(true);
+            });
+        });
+    }
+    (panel, entrada)
+}
+
+pub fn leer_motor(entrada: &Entry) -> Result<Option<String>, String> {
+    let texto = entrada.text();
+    if texto.trim().is_empty() {
+        return Ok(None);
+    }
+    crate::adaptadores::sistema::motor::validar(texto.trim()).map(Some)
+}

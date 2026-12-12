@@ -49,6 +49,13 @@ fn main() -> ExitCode {
 
     #[cfg(feature = "gui")]
     {
+        // En Linux, inicializar GL o Vulkan puede cargar un controlador 3D entero
+        // incluso para el lienzo 2D. Respetamos la elección explícita del usuario.
+        #[cfg(target_os = "linux")]
+        if env::var_os("GSK_RENDERER").is_none() && env::var_os("GDK_DISABLE").is_none() {
+            env::set_var("GSK_RENDERER", "cairo");
+            env::set_var("GDK_DISABLE", "gl,vulkan");
+        }
         let mut controlador = construir_controlador_real();
         if let Some(carpeta_inicial) = args.first() {
             if let Err(err) = controlador.abrir_proyecto(carpeta_inicial) {
