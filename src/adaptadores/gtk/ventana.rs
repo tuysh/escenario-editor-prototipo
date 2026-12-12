@@ -1,7 +1,11 @@
-//! Ventana principal del IDE en GTK4 (Linux, Windows y macOS).
+//! Ventana principal del IDE inspirada en IntelliJ IDEA New UI con Codely Theme y JetBrains Mono.
 //!
-//! Ensambla la barra superior, el cuaderno de 4 pestañas (Mapa visual, Contenido, Minijuegos,
-//! Assets y Publicación), la consola de validación y la barra de estado con monitor de RAM.
+//! Estructura fiel al flujo de IntelliJ sin sacrificar RAM ni rendimiento:
+//! - Barra superior compacta con selector de proyecto/nivel y Run Widget (▶ Probar / 🐞 Depurar / ■).
+//! - Rieles laterales (Tool Window Stripes) para mostrar u ocultar Paleta, Inspector y Problemas.
+//! - Paneles redimensionables (`Paned`) y barra de pestañas con subrayado Codely (`#83a598`).
+//! - Barra de estado con alternador de variantes Codely, indicador de servidor y medidor de RAM.
+//! - Atajos de teclado: Ctrl+S, Ctrl+Z, Ctrl+Shift+Z, Alt+1..4, Alt+6, F5.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -12,13 +16,13 @@ use gtk4::glib;
 use gtk4::prelude::*;
 use gtk4::{
     Application, ApplicationWindow, Box as GtkBox, Button, CheckButton, DragSource, DropDown,
-    Entry, FileDialog, Label, Notebook, Orientation, ScrolledWindow, SpinButton, StringList,
-    TextView, Window,
+    Entry, EventControllerKey, FileDialog, Label, Orientation, Paned, ScrolledWindow, SpinButton,
+    Stack, StringList, TextView, Window,
 };
 
 use crate::adaptadores::gtk::editor_contenido::VistaDeContenido;
 use crate::adaptadores::gtk::editor_minijuegos::VistaDeMinijuegos;
-use crate::adaptadores::gtk::estilos::aplicar_estilos_css;
+use crate::adaptadores::gtk::estilos::{GestorDeTema, VarianteDeTemaCodely};
 use crate::adaptadores::gtk::inspector::refrescar_inspector;
 use crate::adaptadores::gtk::lienzo::{crear_lienzo_mapa, EstadoDelLienzo};
 use crate::adaptadores::gtk::panel_assets::VistaDeAssetsYPublicacion;
@@ -29,57 +33,90 @@ pub fn construir_y_mostrar_ventana(
     app: &Application,
     controlador: Rc<RefCell<ControladorDelIde>>,
 ) {
-    aplicar_estilos_css();
+    let gestor_tema = Rc::new(RefCell::new(GestorDeTema::instalar(
+        VarianteDeTemaCodely::Codely,
+    )));
 
     let ventana = ApplicationWindow::builder()
         .application(app)
-        .title("Escenario Editor — IDE liviano para Pardalis 3.0")
-        .default_width(1280)
-        .default_height(800)
+        .title("Escenario Editor — Pardalis 3.0")
+        .default_width(1360)
+        .default_height(840)
         .build();
 
     let raiz = GtkBox::new(Orientation::Vertical, 0);
 
     // -----------------------------------------------------------------
-    // Barra superior de acciones del IDE
+    // 1. Barra superior estilo IntelliJ IDEA New UI
     // -----------------------------------------------------------------
-    let barra_superior = GtkBox::new(Orientation::Horizontal, 6);
+    let barra_superior = GtkBox::new(Orientation::Horizontal, 8);
     barra_superior.add_css_class("barra-superior");
 
-    let btn_nuevo = Button::with_label("Nuevo proyecto");
-    let btn_abrir = Button::with_label("Abrir carpeta");
-    let btn_guardar = Button::with_label("Guardar");
-    let btn_nuevo_nivel = Button::with_label("+ Nivel");
+    let marca = Label::new(Some("EE"));
+    marca.add_css_class("marca-ide");
+    marca.set_tooltip_text(Some("Escenario Editor — IDE liviano para Pardalis 3.0"));
+
+    // Grupo de proyecto y nivel.
+    let grupo_proyecto = GtkBox::new(Orientation::Horizontal, 4);
+    grupo_proyecto.add_css_class("grupo-toolbar");
+    let btn_abrir = Button::with_label("Abrir");
+    btn_abrir.set_tooltip_text(Some("Abrir carpeta de proyecto o ejemplo de escenario-engine"));
+    let btn_nuevo = Button::with_label("Nuevo");
+    btn_nuevo.set_tooltip_text(Some("Crear un proyecto nuevo"));
     let combo_niveles = DropDown::new(Some(StringList::new(&[])), None::<gtk4::Expression>);
-    combo_niveles.set_width_request(140);
+    combo_niveles.set_width_request(145);
+    let btn_nuevo_nivel = Button::with_label("+");
+    btn_nuevo_nivel.set_tooltip_text(Some("Agregar nuevo nivel al proyecto"));
+    grupo_proyecto.append(&btn_abrir);
+    grupo_proyecto.append(&btn_nuevo);
+    grupo_proyecto.append(&combo_niveles);
+    grupo_proyecto.append(&btn_nuevo_nivel);
 
-    let btn_deshacer = Button::with_label("↶ Deshacer");
-    let btn_rehacer = Button::with_label("↷ Rehacer");
-    let btn_validar = Button::with_label("Validar");
+    // Espaciador central.
+    let espaciador = GtkBox::new(Orientation::Horizontal, 0);
+    espaciador.set_hexpand(true);
+
+    // Grupo de edición rápida (Guardar / Deshacer / Rehacer).
+    let grupo_edicion = GtkBox::new(Orientation::Horizontal, 4);
+    grupo_edicion.add_css_class("grupo-toolbar");
+    let btn_guardar = Button::with_label("Guardar");
+    btn_guardar.set_tooltip_text(Some("Guardar todo (Ctrl+S)"));
+    let btn_deshacer = Button::with_label("↶");
+    btn_deshacer.set_tooltip_text(Some("Deshacer en mapa (Ctrl+Z)"));
+    let btn_rehacer = Button::with_label("↷");
+    btn_rehacer.set_tooltip_text(Some("Rehacer en mapa (Ctrl+Shift+Z)"));
+    let btn_validar = Button::with_label("✓ Validar");
+    btn_validar.set_tooltip_text(Some("Validar nivel y minijuegos"));
+    grupo_edicion.append(&btn_guardar);
+    grupo_edicion.append(&btn_deshacer);
+    grupo_edicion.append(&btn_rehacer);
+    grupo_edicion.append(&btn_validar);
+
+    // Run Widget estilo IntelliJ (▶ Probar / 🐞 Depurar / ■ Detener).
+    let run_widget = GtkBox::new(Orientation::Horizontal, 4);
+    run_widget.add_css_class("run-widget");
     let btn_probar = Button::with_label("▶ Probar");
-    btn_probar.add_css_class("suggested-action");
+    btn_probar.add_css_class("accion-ejecutar");
+    btn_probar.set_tooltip_text(Some("Iniciar servidor local y abrir el juego (F5)"));
     let btn_depurar = Button::with_label("🐞 Depurar");
-    let btn_detener = Button::with_label("■ Detener");
+    btn_depurar.add_css_class("accion-depurar");
+    btn_depurar.set_tooltip_text(Some("Abrir con ?depurar y cámara libre (tecla C)"));
+    let btn_detener = Button::with_label("■");
+    btn_detener.add_css_class("accion-detener");
+    btn_detener.set_tooltip_text(Some("Detener servidor de pruebas"));
+    run_widget.append(&btn_probar);
+    run_widget.append(&btn_depurar);
+    run_widget.append(&btn_detener);
 
-    for widget in [
-        btn_nuevo.upcast_ref::<gtk4::Widget>(),
-        btn_abrir.upcast_ref(),
-        btn_guardar.upcast_ref(),
-        btn_nuevo_nivel.upcast_ref(),
-        combo_niveles.upcast_ref(),
-        btn_deshacer.upcast_ref(),
-        btn_rehacer.upcast_ref(),
-        btn_validar.upcast_ref(),
-        btn_probar.upcast_ref(),
-        btn_depurar.upcast_ref(),
-        btn_detener.upcast_ref(),
-    ] {
-        barra_superior.append(widget);
-    }
+    barra_superior.append(&marca);
+    barra_superior.append(&grupo_proyecto);
+    barra_superior.append(&espaciador);
+    barra_superior.append(&grupo_edicion);
+    barra_superior.append(&run_widget);
     raiz.append(&barra_superior);
 
     // -----------------------------------------------------------------
-    // Estado compartido de UI y callback central de refresco
+    // 2. Estado compartido y callback central de refresco
     // -----------------------------------------------------------------
     let estado_lienzo = Rc::new(RefCell::new(EstadoDelLienzo::default()));
     let refresco_callback: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
@@ -93,33 +130,93 @@ pub fn construir_y_mostrar_ventana(
     };
 
     // -----------------------------------------------------------------
-    // Pestaña 1: Mapa Visual (Paleta + Lienzo 2D Cairo + Inspector)
+    // 3. Cuerpo principal: [Riel Izq] [Workspace + Panel Inferior] [Riel Der]
     // -----------------------------------------------------------------
-    let pestana_mapa = GtkBox::new(Orientation::Horizontal, 6);
-    pestana_mapa.set_hexpand(true);
-    pestana_mapa.set_vexpand(true);
+    let cuerpo = GtkBox::new(Orientation::Horizontal, 0);
+    cuerpo.set_hexpand(true);
+    cuerpo.set_vexpand(true);
 
+    // Riel lateral izquierdo (IntelliJ Left Tool Window Stripe).
+    let riel_izq = GtkBox::new(Orientation::Vertical, 4);
+    riel_izq.add_css_class("riel-herramientas");
+
+    let btn_riel_paleta = crear_boton_riel("◧", "Mostrar u ocultar Paleta y Capas", true);
+    let btn_riel_mapa = crear_boton_riel("🗺", "Mapa visual (Alt+1)", true);
+    let btn_riel_contenido = crear_boton_riel("📜", "Contenido y Mundo (Alt+2)", false);
+    let btn_riel_minijuegos = crear_boton_riel("🎮", "Editor de Minijuegos (Alt+3)", false);
+    let btn_riel_assets = crear_boton_riel("📦", "Assets y Publicación (Alt+4)", false);
+    let espaciador_riel = GtkBox::new(Orientation::Vertical, 0);
+    espaciador_riel.set_vexpand(true);
+    let btn_riel_problemas = crear_boton_riel("⚠", "Mostrar u ocultar Problemas y Consola (Alt+6)", true);
+
+    riel_izq.append(&btn_riel_paleta);
+    riel_izq.append(&btn_riel_mapa);
+    riel_izq.append(&btn_riel_contenido);
+    riel_izq.append(&btn_riel_minijuegos);
+    riel_izq.append(&btn_riel_assets);
+    riel_izq.append(&espaciador_riel);
+    riel_izq.append(&btn_riel_problemas);
+
+    // Riel lateral derecho (IntelliJ Right Tool Window Stripe).
+    let riel_der = GtkBox::new(Orientation::Vertical, 4);
+    riel_der.add_css_class("riel-herramientas-der");
+    let btn_riel_inspector = crear_boton_riel("⚙", "Mostrar u ocultar Inspector de Propiedades", true);
+    riel_der.append(&btn_riel_inspector);
+
+    // -----------------------------------------------------------------
+    // 4. Barra de pestañas estilo IntelliJ EditorTabs + Stack de vistas
+    // -----------------------------------------------------------------
+    let zona_editor = GtkBox::new(Orientation::Vertical, 0);
+    zona_editor.set_hexpand(true);
+    zona_editor.set_vexpand(true);
+
+    let barra_pestanas = GtkBox::new(Orientation::Horizontal, 2);
+    barra_pestanas.add_css_class("barra-pestanas");
+    let tab_mapa = crear_pestana_editor("mapa.tmj", true);
+    let tab_contenido = crear_pestana_editor("contenido.json", false);
+    let tab_minijuegos = crear_pestana_editor("minijuegos/", false);
+    let tab_assets = crear_pestana_editor("assets & publicar", false);
+    barra_pestanas.append(&tab_mapa);
+    barra_pestanas.append(&tab_contenido);
+    barra_pestanas.append(&tab_minijuegos);
+    barra_pestanas.append(&tab_assets);
+    zona_editor.append(&barra_pestanas);
+
+    let stack_vistas = Stack::new();
+    stack_vistas.set_hexpand(true);
+    stack_vistas.set_vexpand(true);
+
+    // --- Vista 1: Mapa Visual con Paned redimensionables ---
     let lienzo = crear_lienzo_mapa(
         Rc::clone(&controlador),
         Rc::clone(&estado_lienzo),
         Rc::clone(&disparar_refresco),
     );
 
-    // Panel izquierdo: Paleta arrastrable + visibilidad de capas.
-    let panel_paleta = GtkBox::new(Orientation::Vertical, 4);
-    panel_paleta.set_width_request(210);
-    panel_paleta.add_css_class("panel-lateral");
+    // Tool Window izquierda: Paleta + Capas.
+    let toolwindow_paleta = GtkBox::new(Orientation::Vertical, 0);
+    toolwindow_paleta.add_css_class("panel-toolwindow");
+    toolwindow_paleta.set_width_request(225);
 
-    let lbl_paleta = Label::new(Some("Paleta (arrastra al mapa)"));
-    lbl_paleta.add_css_class("titulo-seccion");
-    lbl_paleta.set_halign(gtk4::Align::Start);
-    panel_paleta.append(&lbl_paleta);
+    let (cab_paleta, btn_ocultar_paleta) = crear_cabecera_toolwindow("Paleta y Capas", "arrastra al mapa");
+    toolwindow_paleta.append(&cab_paleta);
+
+    let contenido_paleta = GtkBox::new(Orientation::Vertical, 3);
+    contenido_paleta.set_margin_top(6);
+    contenido_paleta.set_margin_bottom(8);
+    contenido_paleta.set_margin_start(8);
+    contenido_paleta.set_margin_end(8);
+
+    let lbl_piezas = Label::new(Some("PIEZAS DEL ESCENARIO"));
+    lbl_piezas.add_css_class("titulo-seccion");
+    lbl_piezas.set_halign(gtk4::Align::Start);
+    contenido_paleta.append(&lbl_piezas);
 
     for &pieza in PiezaDePaleta::TODAS {
         let boton = Button::with_label(pieza.etiqueta());
         boton.add_css_class("pieza-paleta");
+        boton.add_css_class(clase_css_pieza(pieza));
 
-        // DragSource nativo de GTK4: arrastra la clave `pieza:...` hacia el DrawingArea.
         let fuente_arrastre = DragSource::new();
         fuente_arrastre.set_actions(gdk::DragAction::COPY);
         let clave_drag = pieza.clave_drag().to_string();
@@ -129,7 +226,6 @@ pub fn construir_y_mostrar_ventana(
         });
         boton.add_controller(fuente_arrastre);
 
-        // También permite insertar con un clic (útil con trackpad o teclado).
         let ctrl = Rc::clone(&controlador);
         let est = Rc::clone(&estado_lienzo);
         let notificar = Rc::clone(&disparar_refresco);
@@ -139,43 +235,52 @@ pub fn construir_y_mostrar_ventana(
                 notificar();
             }
         });
-        panel_paleta.append(&boton);
+        contenido_paleta.append(&boton);
     }
 
-    let lbl_capas = Label::new(Some("Capas visibles"));
+    let lbl_capas = Label::new(Some("CAPAS VISIBLES"));
     lbl_capas.add_css_class("titulo-seccion");
     lbl_capas.set_halign(gtk4::Align::Start);
-    panel_paleta.append(&lbl_capas);
+    contenido_paleta.append(&lbl_capas);
 
-    agregar_toggle_capa(&panel_paleta, "Piso caminable", Rc::clone(&controlador), Rc::clone(&disparar_refresco), |v, activo| v.piso = activo);
-    agregar_toggle_capa(&panel_paleta, "Decorado", Rc::clone(&controlador), Rc::clone(&disparar_refresco), |v, activo| v.decorado = activo);
-    agregar_toggle_capa(&panel_paleta, "Telones", Rc::clone(&controlador), Rc::clone(&disparar_refresco), |v, activo| v.telones = activo);
-    agregar_toggle_capa(&panel_paleta, "NPCs", Rc::clone(&controlador), Rc::clone(&disparar_refresco), |v, activo| v.npcs = activo);
-    agregar_toggle_capa(&panel_paleta, "Interacción", Rc::clone(&controlador), Rc::clone(&disparar_refresco), |v, activo| v.interaccion = activo);
+    agregar_toggle_capa(&contenido_paleta, "piso (caminable)", Rc::clone(&controlador), Rc::clone(&disparar_refresco), |v, a| v.piso = a);
+    agregar_toggle_capa(&contenido_paleta, "decorado", Rc::clone(&controlador), Rc::clone(&disparar_refresco), |v, a| v.decorado = a);
+    agregar_toggle_capa(&contenido_paleta, "telones", Rc::clone(&controlador), Rc::clone(&disparar_refresco), |v, a| v.telones = a);
+    agregar_toggle_capa(&contenido_paleta, "npcs", Rc::clone(&controlador), Rc::clone(&disparar_refresco), |v, a| v.npcs = a);
+    agregar_toggle_capa(&contenido_paleta, "interaccion", Rc::clone(&controlador), Rc::clone(&disparar_refresco), |v, a| v.interaccion = a);
 
     let scroll_paleta = ScrolledWindow::new();
-    scroll_paleta.set_min_content_width(215);
-    scroll_paleta.set_child(Some(&panel_paleta));
+    scroll_paleta.set_vexpand(true);
+    scroll_paleta.set_child(Some(&contenido_paleta));
+    toolwindow_paleta.append(&scroll_paleta);
 
-    // Columna central: barra de zoom/cuadrícula + lienzo Cairo.
-    let panel_central = GtkBox::new(Orientation::Vertical, 4);
-    panel_central.set_hexpand(true);
-    panel_central.set_vexpand(true);
+    // Área central del mapa: barra de migas + controles de zoom + lienzo Cairo.
+    let area_mapa = GtkBox::new(Orientation::Vertical, 0);
+    area_mapa.set_hexpand(true);
+    area_mapa.set_vexpand(true);
 
-    let barra_lienzo = GtkBox::new(Orientation::Horizontal, 6);
-    barra_lienzo.set_margin_top(4);
-    let btn_zoom_mas = Button::with_label("Zoom +");
-    let btn_zoom_menos = Button::with_label("Zoom -");
-    let btn_centrar = Button::with_label("Centrar vista");
-    let lbl_grid = Label::new(Some("Cuadrícula (px):"));
+    let barra_migas = GtkBox::new(Orientation::Horizontal, 6);
+    barra_migas.add_css_class("barra-migas");
+    let lbl_migas = Label::new(Some("Sin proyecto › mapa.tmj"));
+    lbl_migas.add_css_class("texto-migas");
+    lbl_migas.set_hexpand(true);
+    lbl_migas.set_halign(gtk4::Align::Start);
+
+    let btn_zoom_menos = Button::with_label("−");
+    let btn_zoom_mas = Button::with_label("+");
+    let btn_centrar = Button::with_label("⌖ Centrar");
+    let lbl_grid = Label::new(Some("⊞"));
+    lbl_grid.add_css_class("texto-migas");
     let spin_grid = SpinButton::with_range(0.0, 128.0, 5.0);
     spin_grid.set_value(10.0);
+    spin_grid.set_tooltip_text(Some("Paso de ajuste a cuadrícula en píxeles"));
 
-    barra_lienzo.append(&btn_zoom_mas);
-    barra_lienzo.append(&btn_zoom_menos);
-    barra_lienzo.append(&btn_centrar);
-    barra_lienzo.append(&lbl_grid);
-    barra_lienzo.append(&spin_grid);
+    barra_migas.append(&lbl_migas);
+    barra_migas.append(&btn_zoom_menos);
+    barra_migas.append(&btn_zoom_mas);
+    barra_migas.append(&btn_centrar);
+    barra_migas.append(&lbl_grid);
+    barra_migas.append(&spin_grid);
 
     {
         let est = Rc::clone(&estado_lienzo);
@@ -210,24 +315,45 @@ pub fn construir_y_mostrar_ventana(
         });
     }
 
-    panel_central.append(&barra_lienzo);
-    panel_central.append(&lienzo);
+    area_mapa.append(&barra_migas);
+    area_mapa.append(&lienzo);
 
-    // Panel derecho: Inspector de propiedades.
+    // Tool Window derecha: Inspector de Propiedades.
+    let toolwindow_inspector = GtkBox::new(Orientation::Vertical, 0);
+    toolwindow_inspector.add_css_class("panel-toolwindow");
+    toolwindow_inspector.set_width_request(280);
+    let (cab_inspector, btn_ocultar_inspector) = crear_cabecera_toolwindow("Inspector", "propiedades");
+    toolwindow_inspector.append(&cab_inspector);
+
     let caja_inspector = GtkBox::new(Orientation::Vertical, 6);
-    caja_inspector.set_width_request(280);
-    caja_inspector.add_css_class("panel-lateral");
+    caja_inspector.set_margin_top(6);
+    caja_inspector.set_margin_bottom(10);
+    caja_inspector.set_margin_start(10);
+    caja_inspector.set_margin_end(10);
     let scroll_inspector = ScrolledWindow::new();
-    scroll_inspector.set_min_content_width(290);
+    scroll_inspector.set_vexpand(true);
     scroll_inspector.set_child(Some(&caja_inspector));
+    toolwindow_inspector.append(&scroll_inspector);
 
-    pestana_mapa.append(&scroll_paleta);
-    pestana_mapa.append(&panel_central);
-    pestana_mapa.append(&scroll_inspector);
+    // Paned anidados: [Paleta | [Lienzo | Inspector]].
+    let paned_centro_der = Paned::new(Orientation::Horizontal);
+    paned_centro_der.set_start_child(Some(&area_mapa));
+    paned_centro_der.set_end_child(Some(&toolwindow_inspector));
+    paned_centro_der.set_resize_start_child(true);
+    paned_centro_der.set_resize_end_child(false);
+    paned_centro_der.set_shrink_start_child(true);
+    paned_centro_der.set_shrink_end_child(false);
 
-    // -----------------------------------------------------------------
-    // Pestañas 2, 3 y 4
-    // -----------------------------------------------------------------
+    let paned_mapa = Paned::new(Orientation::Horizontal);
+    paned_mapa.set_start_child(Some(&toolwindow_paleta));
+    paned_mapa.set_end_child(Some(&paned_centro_der));
+    paned_mapa.set_resize_start_child(false);
+    paned_mapa.set_resize_end_child(true);
+    paned_mapa.set_shrink_start_child(false);
+    paned_mapa.set_shrink_end_child(true);
+    paned_mapa.set_position(230);
+
+    // --- Vistas 2, 3 y 4 ---
     let vista_contenido = VistaDeContenido::nueva(
         Rc::clone(&controlador),
         Rc::clone(&disparar_refresco),
@@ -241,57 +367,160 @@ pub fn construir_y_mostrar_ventana(
         Rc::clone(&disparar_refresco),
     );
 
-    let cuaderno = Notebook::new();
-    cuaderno.set_hexpand(true);
-    cuaderno.set_vexpand(true);
-    cuaderno.append_page(&pestana_mapa, Some(&Label::new(Some("Mapa visual"))));
-    cuaderno.append_page(
-        &vista_contenido.contenedor,
-        Some(&Label::new(Some("Contenido y Mundo"))),
-    );
-    cuaderno.append_page(
-        &vista_minijuegos.contenedor,
-        Some(&Label::new(Some("Minijuegos"))),
-    );
-    cuaderno.append_page(
-        &vista_assets.contenedor,
-        Some(&Label::new(Some("Assets y Publicación"))),
-    );
-    raiz.append(&cuaderno);
+    stack_vistas.add_named(&paned_mapa, Some("mapa"));
+    stack_vistas.add_named(&vista_contenido.contenedor, Some("contenido"));
+    stack_vistas.add_named(&vista_minijuegos.contenedor, Some("minijuegos"));
+    stack_vistas.add_named(&vista_assets.contenedor, Some("assets"));
+    stack_vistas.set_visible_child_name("mapa");
+    zona_editor.append(&stack_vistas);
 
     // -----------------------------------------------------------------
-    // Panel inferior: Consola y resultados de validación
+    // 5. Panel inferior (Tool Window: Problemas y Consola) dentro de Paned vertical
     // -----------------------------------------------------------------
+    let toolwindow_inferior = GtkBox::new(Orientation::Vertical, 0);
+    toolwindow_inferior.add_css_class("panel-toolwindow");
+    let (cab_inferior, btn_ocultar_inferior) =
+        crear_cabecera_toolwindow("Problemas y Consola", "validación en tiempo real");
+    toolwindow_inferior.append(&cab_inferior);
+
     let vista_consola = TextView::new();
     vista_consola.set_editable(false);
     vista_consola.set_monospace(true);
     vista_consola.set_wrap_mode(gtk4::WrapMode::WordChar);
+    vista_consola.add_css_class("consola-texto");
+    vista_consola.set_left_margin(10);
+    vista_consola.set_right_margin(10);
+    vista_consola.set_top_margin(6);
+    vista_consola.set_bottom_margin(6);
     let scroll_consola = ScrolledWindow::new();
-    scroll_consola.set_min_content_height(115);
-    scroll_consola.set_max_content_height(150);
+    scroll_consola.set_vexpand(true);
+    scroll_consola.set_min_content_height(110);
     scroll_consola.set_child(Some(&vista_consola));
-    raiz.append(&scroll_consola);
+    toolwindow_inferior.append(&scroll_consola);
+
+    let paned_vertical = Paned::new(Orientation::Vertical);
+    paned_vertical.set_hexpand(true);
+    paned_vertical.set_vexpand(true);
+    paned_vertical.set_start_child(Some(&zona_editor));
+    paned_vertical.set_end_child(Some(&toolwindow_inferior));
+    paned_vertical.set_resize_start_child(true);
+    paned_vertical.set_resize_end_child(false);
+    paned_vertical.set_position(610);
+
+    cuerpo.append(&riel_izq);
+    cuerpo.append(&paned_vertical);
+    cuerpo.append(&riel_der);
+    raiz.append(&cuerpo);
 
     // -----------------------------------------------------------------
-    // Barra de estado con servidor y telemetría liviana de RAM
+    // 6. Barra de estado inferior estilo IntelliJ IDEA
     // -----------------------------------------------------------------
-    let barra_estado = GtkBox::new(Orientation::Horizontal, 16);
+    let barra_estado = GtkBox::new(Orientation::Horizontal, 10);
     barra_estado.add_css_class("barra-estado");
+
     let lbl_estado_proyecto = Label::new(Some("Sin proyecto abierto"));
+    lbl_estado_proyecto.add_css_class("texto-estado");
     lbl_estado_proyecto.set_hexpand(true);
     lbl_estado_proyecto.set_halign(gtk4::Align::Start);
-    let lbl_estado_validacion = Label::new(Some("Validación: —"));
-    let lbl_estado_servidor = Label::new(Some("Servidor: detenido"));
-    let lbl_estado_ram = Label::new(Some("RAM: —"));
+
+    let btn_estado_problemas = Button::with_label("✓ 0 errores  ⚠ 0");
+    btn_estado_problemas.add_css_class("boton-estado");
+    btn_estado_problemas.set_tooltip_text(Some("Mostrar u ocultar panel de Problemas (Alt+6)"));
+
+    let lbl_estado_servidor = Label::new(Some("○ Detenido"));
+    lbl_estado_servidor.add_css_class("texto-estado");
+
+    let btn_tema = Button::with_label("Tema: Codely");
+    btn_tema.add_css_class("boton-estado");
+    btn_tema.set_tooltip_text(Some("Cambiar variante de Codely Theme (Codely / Dark / Blue)"));
+
+    let lbl_fuente = Label::new(Some("JetBrains Mono"));
+    lbl_fuente.add_css_class("texto-estado");
+
+    let lbl_estado_ram = Label::new(Some("RAM —"));
+    lbl_estado_ram.add_css_class("insignia-ram");
+    lbl_estado_ram.set_tooltip_text(Some("Memoria residente (RSS) usada por este proceso"));
 
     barra_estado.append(&lbl_estado_proyecto);
-    barra_estado.append(&lbl_estado_validacion);
+    barra_estado.append(&btn_estado_problemas);
     barra_estado.append(&lbl_estado_servidor);
+    barra_estado.append(&btn_tema);
+    barra_estado.append(&lbl_fuente);
     barra_estado.append(&lbl_estado_ram);
     raiz.append(&barra_estado);
 
     // -----------------------------------------------------------------
-    // Función maestra de refresco de toda la ventana
+    // 7. Cambio de pestañas y toggles de Tool Windows (estilo IntelliJ)
+    // -----------------------------------------------------------------
+    let cambiar_vista: Rc<dyn Fn(&str)> = {
+        let stack = stack_vistas.clone();
+        let tabs = [
+            ("mapa", tab_mapa.clone(), btn_riel_mapa.clone()),
+            ("contenido", tab_contenido.clone(), btn_riel_contenido.clone()),
+            ("minijuegos", tab_minijuegos.clone(), btn_riel_minijuegos.clone()),
+            ("assets", tab_assets.clone(), btn_riel_assets.clone()),
+        ];
+        Rc::new(move |nombre: &str| {
+            stack.set_visible_child_name(nombre);
+            for (clave, tab, riel) in &tabs {
+                if *clave == nombre {
+                    tab.add_css_class("activa");
+                    riel.add_css_class("activo");
+                } else {
+                    tab.remove_css_class("activa");
+                    riel.remove_css_class("activo");
+                }
+            }
+        })
+    };
+
+    for (nombre, tab, riel) in [
+        ("mapa", &tab_mapa, &btn_riel_mapa),
+        ("contenido", &tab_contenido, &btn_riel_contenido),
+        ("minijuegos", &tab_minijuegos, &btn_riel_minijuegos),
+        ("assets", &tab_assets, &btn_riel_assets),
+    ] {
+        let cb1 = Rc::clone(&cambiar_vista);
+        tab.connect_clicked(move |_| cb1(nombre));
+        let cb2 = Rc::clone(&cambiar_vista);
+        riel.connect_clicked(move |_| cb2(nombre));
+    }
+
+    // Toggles de Tool Windows (Paleta, Inspector, Problemas).
+    conectar_toggle_panel(&btn_riel_paleta, &btn_ocultar_paleta, &toolwindow_paleta);
+    conectar_toggle_panel(&btn_riel_inspector, &btn_ocultar_inspector, &toolwindow_inspector);
+    conectar_toggle_panel(&btn_riel_problemas, &btn_ocultar_inferior, &toolwindow_inferior);
+    {
+        let panel_ref = toolwindow_inferior.clone();
+        let riel_ref = btn_riel_problemas.clone();
+        btn_estado_problemas.connect_clicked(move |_| {
+            let nuevo = !panel_ref.is_visible();
+            panel_ref.set_visible(nuevo);
+            if nuevo {
+                riel_ref.add_css_class("activo");
+            } else {
+                riel_ref.remove_css_class("activo");
+            }
+        });
+    }
+
+    // Alternador instantáneo de variantes de Codely Theme.
+    {
+        let tema_ref = Rc::clone(&gestor_tema);
+        let est_lienzo = Rc::clone(&estado_lienzo);
+        let lienzo_ref = lienzo.clone();
+        let btn_ref = btn_tema.clone();
+        btn_tema.connect_clicked(move |_| {
+            let siguiente = tema_ref.borrow().variante().siguiente();
+            tema_ref.borrow_mut().cambiar_a(siguiente);
+            est_lienzo.borrow_mut().tema = siguiente;
+            btn_ref.set_label(&format!("Tema: {}", siguiente.etiqueta()));
+            lienzo_ref.queue_draw();
+        });
+    }
+
+    // -----------------------------------------------------------------
+    // 8. Función maestra de refresco de toda la ventana
     // -----------------------------------------------------------------
     let bloqueando_combo = Rc::new(RefCell::new(false));
     let ids_en_combo: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
@@ -305,7 +534,8 @@ pub fn construir_y_mostrar_ventana(
         let v_assets = Rc::clone(&vista_assets);
         let consola_ref = vista_consola.clone();
         let lbl_proy = lbl_estado_proyecto.clone();
-        let lbl_val = lbl_estado_validacion.clone();
+        let lbl_migas_ref = lbl_migas.clone();
+        let btn_prob = btn_estado_problemas.clone();
         let lbl_srv = lbl_estado_servidor.clone();
         let lbl_ram = lbl_estado_ram.clone();
         let combo_ref = combo_niveles.clone();
@@ -313,6 +543,7 @@ pub fn construir_y_mostrar_ventana(
         let ids_ref = Rc::clone(&ids_en_combo);
         let btn_desh = btn_deshacer.clone();
         let btn_reh = btn_rehacer.clone();
+        let btn_det = btn_detener.clone();
         let notificar_interno = Rc::clone(&disparar_refresco);
 
         *refresco_callback.borrow_mut() = Some(Rc::new(move || {
@@ -351,52 +582,78 @@ pub fn construir_y_mostrar_ventana(
             *ids_ref.borrow_mut() = ids;
             *bloq.borrow_mut() = false;
 
-            // Actualizar consola con validación + últimos mensajes.
+            // Consola y diagnóstico.
             let mut lineas = Vec::new();
             let val = c.ultima_validacion();
             let errores = val.errores().count();
             let advertencias = val.advertencias().count();
             if val.problemas.is_empty() {
-                lineas.push("✓ Nivel sin problemas de validación.".to_string());
+                lineas.push("✓ Sin errores ni advertencias de validación.".to_string());
             } else {
                 for p in &val.problemas {
                     lineas.push(p.formatear());
                 }
             }
             if !c.mensajes_de_consola().is_empty() {
-                lineas.push("--- Registro ---".to_string());
-                for msg in c.mensajes_de_consola().iter().rev().take(6).rev() {
+                lineas.push("─── Registro del IDE ───".to_string());
+                for msg in c.mensajes_de_consola().iter().rev().take(8).rev() {
                     lineas.push(msg.clone());
                 }
             }
             consola_ref.buffer().set_text(&lineas.join("\n"));
 
-            // Barra de estado.
+            // Migas de pan y barra de estado.
             if let Some(proyecto) = c.proyecto() {
                 let nivel_txt = c.id_nivel_activo().unwrap_or("—");
                 lbl_proy.set_text(&format!(
-                    "Proyecto: {} | Nivel: {} ({})",
+                    "{} › {}  ({})",
                     proyecto.configuracion.titulo, nivel_txt, proyecto.raiz
                 ));
+                if let Some(nivel) = c.nivel_activo() {
+                    lbl_migas_ref.set_text(&format!(
+                        "{} › {} › {}",
+                        proyecto.configuracion.titulo,
+                        nivel.id,
+                        nivel.ruta_mapa()
+                    ));
+                }
             } else {
                 lbl_proy.set_text("Sin proyecto abierto");
+                lbl_migas_ref.set_text("Sin proyecto › mapa.tmj");
             }
-            lbl_val.set_text(&format!(
-                "Errores: {errores} | Advertencias: {advertencias}"
-            ));
-            if let Some(srv) = c.estado_servidor() {
-                lbl_srv.set_text(&format!("Servidor: {}", srv.url_base));
+
+            btn_prob.remove_css_class("insignia-ok");
+            btn_prob.remove_css_class("insignia-error");
+            btn_prob.remove_css_class("insignia-advertencia");
+            if errores > 0 {
+                btn_prob.set_label(&format!("✗ {errores} errores  ⚠ {advertencias}"));
+                btn_prob.add_css_class("insignia-error");
+            } else if advertencias > 0 {
+                btn_prob.set_label(&format!("✓ 0 errores  ⚠ {advertencias}"));
+                btn_prob.add_css_class("insignia-advertencia");
             } else {
-                lbl_srv.set_text("Servidor: detenido");
+                btn_prob.set_label("✓ 0 errores  ⚠ 0");
+                btn_prob.add_css_class("insignia-ok");
             }
+
+            lbl_srv.remove_css_class("insignia-ok");
+            if let Some(srv) = c.estado_servidor() {
+                lbl_srv.set_text(&format!("● {}", srv.url_base));
+                lbl_srv.add_css_class("insignia-ok");
+                btn_det.set_sensitive(true);
+            } else {
+                lbl_srv.set_text("○ Detenido");
+                btn_det.set_sensitive(false);
+            }
+
             if let Some(mb) = c.ram_actual_en_mb() {
-                lbl_ram.set_text(&format!("RAM: {:.1} MB", mb));
+                lbl_ram.set_text(&format!("RAM {:.1} MB", mb));
             }
         }));
     }
 
     // -----------------------------------------------------------------
-    // Conectar acciones de la barra superior
+    // 9. Conectar acciones de barra superior y atajos de teclado IntelliJ
     // -----------------------------------------------------------------
     {
         let ctrl = Rc::clone(&controlador);
@@ -431,7 +688,7 @@ pub fn construir_y_mostrar_ventana(
         let win_ref = ventana.clone();
         btn_abrir.connect_clicked(move |_| {
             let dialogo = FileDialog::builder()
-                .title("Seleccionar carpeta de proyecto o de ejemplo de escenario-engine")
+                .title("Abrir carpeta de proyecto o ejemplo de escenario-engine")
                 .build();
             let ctrl_clon = Rc::clone(&ctrl);
             let notif_clon = Rc::clone(&notificar);
@@ -439,8 +696,7 @@ pub fn construir_y_mostrar_ventana(
                 if let Ok(archivo) = res {
                     if let Some(ruta) = archivo.path() {
                         let ruta_str = ruta.to_string_lossy().into_owned();
-                        let resultado = ctrl_clon.borrow_mut().abrir_proyecto(&ruta_str);
-                        if let Err(err) = resultado {
+                        if let Err(err) = ctrl_clon.borrow_mut().abrir_proyecto(&ruta_str) {
                             ctrl_clon
                                 .borrow_mut()
                                 .registrar_mensaje(format!("Error al abrir proyecto: {err}"));
@@ -535,13 +791,84 @@ pub fn construir_y_mostrar_ventana(
         });
     }
 
-    // Actualización periódica muy liviana del indicador de RAM (cada 3 segundos).
+    // Atajos de teclado rápidos (sin consumo extra de RAM).
+    let control_teclas = EventControllerKey::new();
+    {
+        let ctrl = Rc::clone(&controlador);
+        let notificar = Rc::clone(&disparar_refresco);
+        let cambiar = Rc::clone(&cambiar_vista);
+        let panel_inf = toolwindow_inferior.clone();
+        let riel_inf = btn_riel_problemas.clone();
+        control_teclas.connect_key_pressed(move |_ec, tecla, _codigo, modifs| {
+            let ctrl_pulsado = modifs.contains(gdk::ModifierType::CONTROL_MASK);
+            let shift_pulsado = modifs.contains(gdk::ModifierType::SHIFT_MASK);
+            let alt_pulsado = modifs.contains(gdk::ModifierType::ALT_MASK);
+
+            if ctrl_pulsado && (tecla == gdk::Key::s || tecla == gdk::Key::S) {
+                let _ = ctrl.borrow_mut().guardar_todo();
+                notificar();
+                return glib::Propagation::Stop;
+            }
+            if ctrl_pulsado && shift_pulsado && (tecla == gdk::Key::z || tecla == gdk::Key::Z) {
+                if ctrl.borrow_mut().rehacer_mapa() {
+                    notificar();
+                }
+                return glib::Propagation::Stop;
+            }
+            if ctrl_pulsado && tecla == gdk::Key::z {
+                if ctrl.borrow_mut().deshacer_mapa() {
+                    notificar();
+                }
+                return glib::Propagation::Stop;
+            }
+            if alt_pulsado {
+                match tecla {
+                    gdk::Key::_1 => {
+                        cambiar("mapa");
+                        return glib::Propagation::Stop;
+                    }
+                    gdk::Key::_2 => {
+                        cambiar("contenido");
+                        return glib::Propagation::Stop;
+                    }
+                    gdk::Key::_3 => {
+                        cambiar("minijuegos");
+                        return glib::Propagation::Stop;
+                    }
+                    gdk::Key::_4 => {
+                        cambiar("assets");
+                        return glib::Propagation::Stop;
+                    }
+                    gdk::Key::_6 => {
+                        let visible = !panel_inf.is_visible();
+                        panel_inf.set_visible(visible);
+                        if visible {
+                            riel_inf.add_css_class("activo");
+                        } else {
+                            riel_inf.remove_css_class("activo");
+                        }
+                        return glib::Propagation::Stop;
+                    }
+                    _ => {}
+                }
+            }
+            if tecla == gdk::Key::F5 {
+                let _ = ctrl.borrow_mut().ejecutar_prueba(false);
+                notificar();
+                return glib::Propagation::Stop;
+            }
+            glib::Propagation::Proceed
+        });
+    }
+    ventana.add_controller(control_teclas);
+
+    // Actualización liviana del indicador de RAM cada 3 segundos.
     {
         let ctrl = Rc::clone(&controlador);
         let lbl_ram = lbl_estado_ram.clone();
         glib::timeout_add_seconds_local(3, move || {
             if let Some(mb) = ctrl.borrow().ram_actual_en_mb() {
-                lbl_ram.set_text(&format!("RAM: {:.1} MB", mb));
+                lbl_ram.set_text(&format!("RAM {:.1} MB", mb));
             }
             glib::ControlFlow::Continue
         });
@@ -550,6 +877,81 @@ pub fn construir_y_mostrar_ventana(
     ventana.set_child(Some(&raiz));
     disparar_refresco();
     ventana.present();
+}
+
+fn crear_boton_riel(simbolo: &str, tooltip: &str, activo: bool) -> Button {
+    let btn = Button::with_label(simbolo);
+    btn.add_css_class("boton-riel");
+    if activo {
+        btn.add_css_class("activo");
+    }
+    btn.set_tooltip_text(Some(tooltip));
+    btn
+}
+
+fn crear_pestana_editor(titulo: &str, activa: bool) -> Button {
+    let btn = Button::with_label(titulo);
+    btn.add_css_class("pestana-editor");
+    if activa {
+        btn.add_css_class("activa");
+    }
+    btn
+}
+
+fn crear_cabecera_toolwindow(titulo: &str, subtitulo: &str) -> (GtkBox, Button) {
+    let cab = GtkBox::new(Orientation::Horizontal, 8);
+    cab.add_css_class("cabecera-toolwindow");
+    let lbl_tit = Label::new(Some(titulo));
+    lbl_tit.add_css_class("titulo-toolwindow");
+    let lbl_sub = Label::new(Some(subtitulo));
+    lbl_sub.add_css_class("subtitulo-toolwindow");
+    lbl_sub.set_hexpand(true);
+    lbl_sub.set_halign(gtk4::Align::Start);
+
+    let btn_min = Button::with_label("—");
+    btn_min.add_css_class("boton-estado");
+    btn_min.set_tooltip_text(Some("Ocultar panel"));
+
+    cab.append(&lbl_tit);
+    cab.append(&lbl_sub);
+    cab.append(&btn_min);
+    (cab, btn_min)
+}
+
+fn conectar_toggle_panel(boton_riel: &Button, boton_ocultar: &Button, panel: &GtkBox) {
+    let panel_ref = panel.clone();
+    let riel_ref = boton_riel.clone();
+    boton_riel.connect_clicked(move |_| {
+        let visible = !panel_ref.is_visible();
+        panel_ref.set_visible(visible);
+        if visible {
+            riel_ref.add_css_class("activo");
+        } else {
+            riel_ref.remove_css_class("activo");
+        }
+    });
+
+    let panel_ref2 = panel.clone();
+    let riel_ref2 = boton_riel.clone();
+    boton_ocultar.connect_clicked(move |_| {
+        panel_ref2.set_visible(false);
+        riel_ref2.remove_css_class("activo");
+    });
+}
+
+fn clase_css_pieza(pieza: PiezaDePaleta) -> &'static str {
+    match pieza {
+        PiezaDePaleta::DecoradoParado => "pieza-parado",
+        PiezaDePaleta::DecoradoPlano => "pieza-plano",
+        PiezaDePaleta::DecoradoColgado => "pieza-colgado",
+        PiezaDePaleta::Npc => "pieza-npc",
+        PiezaDePaleta::InicioJugador => "pieza-inicio",
+        PiezaDePaleta::Punto => "pieza-punto",
+        PiezaDePaleta::Zona => "pieza-zona",
+        PiezaDePaleta::Salida => "pieza-salida",
+        PiezaDePaleta::Telon => "pieza-telon",
+        PiezaDePaleta::Piso => "pieza-piso",
+    }
 }
 
 fn agregar_toggle_capa<F>(
@@ -581,14 +983,14 @@ fn mostrar_dialogo_nuevo_proyecto(
         .title("Crear proyecto nuevo")
         .transient_for(padre)
         .modal(true)
-        .default_width(420)
+        .default_width(440)
         .build();
 
     let caja = GtkBox::new(Orientation::Vertical, 8);
-    caja.set_margin_top(12);
-    caja.set_margin_bottom(12);
-    caja.set_margin_start(12);
-    caja.set_margin_end(12);
+    caja.set_margin_top(14);
+    caja.set_margin_bottom(14);
+    caja.set_margin_start(14);
+    caja.set_margin_end(14);
 
     let entrada_carpeta = Entry::new();
     entrada_carpeta.set_text("./mi-aventura-pardalis");
@@ -609,7 +1011,7 @@ fn mostrar_dialogo_nuevo_proyecto(
     caja.append(&entrada_motor);
 
     let btn_crear = Button::with_label("Crear proyecto");
-    btn_crear.add_css_class("suggested-action");
+    btn_crear.add_css_class("accion-ejecutar");
     caja.append(&btn_crear);
 
     let dlg_ref = dialogo.clone();
@@ -648,14 +1050,14 @@ fn mostrar_dialogo_nuevo_nivel(
         .title("Agregar nivel nuevo")
         .transient_for(padre)
         .modal(true)
-        .default_width(360)
+        .default_width(380)
         .build();
 
     let caja = GtkBox::new(Orientation::Vertical, 8);
-    caja.set_margin_top(12);
-    caja.set_margin_bottom(12);
-    caja.set_margin_start(12);
-    caja.set_margin_end(12);
+    caja.set_margin_top(14);
+    caja.set_margin_bottom(14);
+    caja.set_margin_start(14);
+    caja.set_margin_end(14);
 
     let entrada_id = Entry::new();
     entrada_id.set_placeholder_text(Some("ej. mercado"));
@@ -668,7 +1070,7 @@ fn mostrar_dialogo_nuevo_nivel(
     caja.append(&entrada_titulo);
 
     let btn_crear = Button::with_label("Crear nivel");
-    btn_crear.add_css_class("suggested-action");
+    btn_crear.add_css_class("accion-ejecutar");
     caja.append(&btn_crear);
 
     let dlg_ref = dialogo.clone();

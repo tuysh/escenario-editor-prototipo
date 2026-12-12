@@ -33,10 +33,14 @@ impl VistaDeMinijuegos {
 
         // Panel izquierdo: lista y formulario para crear minijuegos con plantillas.
         let panel_izq = GtkBox::new(Orientation::Vertical, 6);
-        panel_izq.set_width_request(280);
-        panel_izq.add_css_class("panel-lateral");
+        panel_izq.set_width_request(290);
+        panel_izq.add_css_class("panel-toolwindow");
+        panel_izq.set_margin_top(6);
+        panel_izq.set_margin_bottom(8);
+        panel_izq.set_margin_start(8);
+        panel_izq.set_margin_end(8);
 
-        let tit_lista = Label::new(Some("Minijuegos del proyecto"));
+        let tit_lista = Label::new(Some("MINIJUEGOS DEL PROYECTO"));
         tit_lista.add_css_class("titulo-seccion");
         tit_lista.set_halign(gtk4::Align::Start);
         panel_izq.append(&tit_lista);
@@ -49,7 +53,7 @@ impl VistaDeMinijuegos {
         scroll_lista.set_child(Some(&lista_minijuegos));
         panel_izq.append(&scroll_lista);
 
-        let tit_nuevo = Label::new(Some("Nuevo minijuego"));
+        let tit_nuevo = Label::new(Some("NUEVO MINIJUEGO (PARDALIS)"));
         tit_nuevo.add_css_class("titulo-seccion");
         tit_nuevo.set_halign(gtk4::Align::Start);
         panel_izq.append(&tit_nuevo);
@@ -72,19 +76,21 @@ impl VistaDeMinijuegos {
         );
         panel_izq.append(&combo_plantilla);
 
-        let boton_crear = Button::with_label("Crear minijuego");
-        boton_crear.add_css_class("suggested-action");
+        let boton_crear = Button::with_label("+ Crear minijuego");
+        boton_crear.add_css_class("accion-ejecutar");
         panel_izq.append(&boton_crear);
 
         // Panel derecho: editor de código + snippets Pardalis + revisión.
-        let panel_der = GtkBox::new(Orientation::Vertical, 6);
+        let panel_der = GtkBox::new(Orientation::Vertical, 0);
         panel_der.set_hexpand(true);
         panel_der.set_vexpand(true);
 
         let barra = GtkBox::new(Orientation::Horizontal, 6);
-        let boton_guardar = Button::with_label("Guardar minijuego");
-        boton_guardar.add_css_class("suggested-action");
-        let boton_revisar = Button::with_label("Revisar contrato Pardalis");
+        barra.add_css_class("barra-migas");
+        let boton_guardar = Button::with_label("Guardar");
+        boton_guardar.add_css_class("accion-ejecutar");
+        let boton_revisar = Button::with_label("✓ Revisar contrato");
+        boton_revisar.add_css_class("accion-primaria");
         let btn_snip_audio = Button::with_label("+ audio.decir");
         let btn_snip_anim = Button::with_label("+ assets.animar");
         let btn_snip_reloj = Button::with_label("+ enCadaCuadro");
@@ -98,7 +104,10 @@ impl VistaDeMinijuegos {
 
         let vista_codigo = TextView::new();
         vista_codigo.set_monospace(true);
-        vista_codigo.add_css_class("editor-codigo");
+        vista_codigo.set_left_margin(12);
+        vista_codigo.set_right_margin(12);
+        vista_codigo.set_top_margin(10);
+        vista_codigo.set_bottom_margin(10);
         let scroll_codigo = ScrolledWindow::new();
         scroll_codigo.set_hexpand(true);
         scroll_codigo.set_vexpand(true);
@@ -106,7 +115,11 @@ impl VistaDeMinijuegos {
         panel_der.append(&scroll_codigo);
 
         let etiqueta_revision = Label::new(Some("Selecciona o crea un minijuego."));
+        etiqueta_revision.add_css_class("texto-migas");
         etiqueta_revision.set_halign(gtk4::Align::Start);
+        etiqueta_revision.set_margin_start(10);
+        etiqueta_revision.set_margin_top(4);
+        etiqueta_revision.set_margin_bottom(4);
         etiqueta_revision.set_wrap(true);
         panel_der.append(&etiqueta_revision);
 

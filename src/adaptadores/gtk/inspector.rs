@@ -22,17 +22,13 @@ pub fn refrescar_inspector(
 ) {
     limpiar_hijos(contenedor);
 
-    let titulo = Label::new(Some("Inspector de propiedades"));
-    titulo.add_css_class("titulo-seccion");
-    titulo.set_halign(gtk4::Align::Start);
-    contenedor.append(&titulo);
-
     let (referencia, mapa_clon, claves_assets) = {
         let ctrl = controlador.borrow();
         let Some(ref_sel) = ctrl.elemento_seleccionado() else {
             let ayuda = Label::new(Some(
-                "Haz clic en un elemento del mapa o arrastra una pieza desde la paleta para editar sus propiedades.",
+                "Selecciona un elemento en mapa.tmj o arrastra una pieza desde Paleta para inspeccionar y editar sus propiedades.",
             ));
+            ayuda.add_css_class("texto-migas");
             ayuda.set_wrap(true);
             ayuda.set_halign(gtk4::Align::Start);
             contenedor.append(&ayuda);
@@ -92,6 +88,7 @@ pub fn refrescar_inspector(
                 let spin_h = fila_numero(contenedor, "Alto (px)", obj.rectangulo.alto, 10.0, 10000.0);
 
                 let boton_aplicar = Button::with_label("Aplicar cambios");
+                boton_aplicar.add_css_class("accion-primaria");
                 let ctrl = Rc::clone(&controlador);
                 let notificar = Rc::clone(&al_cambiar);
                 boton_aplicar.connect_clicked(move |_| {
@@ -150,6 +147,7 @@ pub fn refrescar_inspector(
                 let spin_y = fila_numero(contenedor, "Y (px)", npc.posicion.y, -5000.0, 10000.0);
 
                 let boton_aplicar = Button::with_label("Aplicar cambios");
+                boton_aplicar.add_css_class("accion-primaria");
                 let ctrl = Rc::clone(&controlador);
                 let notificar = Rc::clone(&al_cambiar);
                 boton_aplicar.connect_clicked(move |_| {
@@ -196,6 +194,7 @@ pub fn refrescar_inspector(
                 let spin_y = fila_numero(contenedor, "Y (px)", inicio.posicion.y, -5000.0, 10000.0);
 
                 let boton_aplicar = Button::with_label("Aplicar cambios");
+                boton_aplicar.add_css_class("accion-primaria");
                 let ctrl = Rc::clone(&controlador);
                 let notificar = Rc::clone(&al_cambiar);
                 boton_aplicar.connect_clicked(move |_| {
@@ -230,6 +229,7 @@ pub fn refrescar_inspector(
                 let spin_y = fila_numero(contenedor, "Y (px)", punto.posicion.y, -5000.0, 10000.0);
 
                 let boton_aplicar = Button::with_label("Aplicar cambios");
+                boton_aplicar.add_css_class("accion-primaria");
                 let ctrl = Rc::clone(&controlador);
                 let notificar = Rc::clone(&al_cambiar);
                 boton_aplicar.connect_clicked(move |_| {
@@ -267,6 +267,7 @@ pub fn refrescar_inspector(
                     600.0,
                 );
                 let boton_aplicar = Button::with_label("Aplicar cambios");
+                boton_aplicar.add_css_class("accion-primaria");
                 let ctrl = Rc::clone(&controlador);
                 let notificar = Rc::clone(&al_cambiar);
                 boton_aplicar.connect_clicked(move |_| {
@@ -300,6 +301,7 @@ pub fn refrescar_inspector(
                 let spin_y2 = fila_numero(contenedor, "Fin Y", telon.fin.y, -5000.0, 10000.0);
 
                 let boton_aplicar = Button::with_label("Aplicar cambios");
+                boton_aplicar.add_css_class("accion-primaria");
                 let ctrl = Rc::clone(&controlador);
                 let notificar = Rc::clone(&al_cambiar);
                 boton_aplicar.connect_clicked(move |_| {
@@ -336,6 +338,7 @@ pub fn refrescar_inspector(
                     let spin_w = fila_numero(contenedor, "Ancho (px)", rect.ancho, 10.0, 10000.0);
                     let spin_h = fila_numero(contenedor, "Alto (px)", rect.alto, 10.0, 10000.0);
                     let boton_aplicar = Button::with_label("Aplicar cambios");
+                boton_aplicar.add_css_class("accion-primaria");
                     let ctrl = Rc::clone(&controlador);
                     let notificar = Rc::clone(&al_cambiar);
                     boton_aplicar.connect_clicked(move |_| {
@@ -367,6 +370,7 @@ pub fn refrescar_inspector(
             if let Some(piso) = mapa_clon.piso.iter().find(|p| p.id_objeto == id) {
                 let entry_nombre = fila_texto(contenedor, "Nombre del piso", &piso.nombre);
                 let boton_aplicar = Button::with_label("Aplicar cambios");
+                boton_aplicar.add_css_class("accion-primaria");
                 let ctrl = Rc::clone(&controlador);
                 let notificar = Rc::clone(&al_cambiar);
                 boton_aplicar.connect_clicked(move |_| {

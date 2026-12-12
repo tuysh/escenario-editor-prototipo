@@ -35,10 +35,14 @@ impl VistaDeContenido {
 
         // Columna izquierda: formularios rápidos de configuración visual.
         let panel_izq = GtkBox::new(Orientation::Vertical, 6);
-        panel_izq.set_width_request(310);
-        panel_izq.add_css_class("panel-lateral");
+        panel_izq.set_width_request(315);
+        panel_izq.add_css_class("panel-toolwindow");
+        panel_izq.set_margin_top(6);
+        panel_izq.set_margin_bottom(8);
+        panel_izq.set_margin_start(8);
+        panel_izq.set_margin_end(8);
 
-        let titulo_sec = Label::new(Some("Configuración del nivel"));
+        let titulo_sec = Label::new(Some("CONFIGURACIÓN DEL NIVEL"));
         titulo_sec.add_css_class("titulo-seccion");
         titulo_sec.set_halign(gtk4::Align::Start);
         panel_izq.append(&titulo_sec);
@@ -48,11 +52,12 @@ impl VistaDeContenido {
         let entrada_jugador = campo_texto(&panel_izq, "Personaje jugador (meta.personajes)");
         let entrada_acompanante = campo_texto(&panel_izq, "Acompañante (opcional)");
 
-        let boton_aplicar_basico = Button::with_label("Aplicar configuración básica");
+        let boton_aplicar_basico = Button::with_label("Aplicar configuración");
+        boton_aplicar_basico.add_css_class("accion-primaria");
         panel_izq.append(&boton_aplicar_basico);
 
         // Sección rápida: agregar personaje.
-        let tit_pers = Label::new(Some("Agregar / actualizar personaje"));
+        let tit_pers = Label::new(Some("PERSONAJES (meta.personajes)"));
         tit_pers.add_css_class("titulo-seccion");
         tit_pers.set_halign(gtk4::Align::Start);
         panel_izq.append(&tit_pers);
@@ -66,10 +71,11 @@ impl VistaDeContenido {
         p_tono.set_value(1.0);
         panel_izq.append(&p_tono);
         let boton_agregar_personaje = Button::with_label("Guardar personaje");
+        boton_agregar_personaje.add_css_class("accion-primaria");
         panel_izq.append(&boton_agregar_personaje);
 
         // Sección rápida: agregar plano de cámara.
-        let tit_plano = Label::new(Some("Agregar plano de cámara"));
+        let tit_plano = Label::new(Some("PLANOS DE CÁMARA (mundo.planos)"));
         tit_plano.add_css_class("titulo-seccion");
         tit_plano.set_halign(gtk4::Align::Start);
         panel_izq.append(&tit_plano);
@@ -86,24 +92,26 @@ impl VistaDeContenido {
         pl_giro.set_value(0.0);
         panel_izq.append(&pl_giro);
         let boton_agregar_plano = Button::with_label("Guardar plano");
+        boton_agregar_plano.add_css_class("accion-primaria");
         panel_izq.append(&boton_agregar_plano);
 
         let scroll_izq = ScrolledWindow::new();
         scroll_izq.set_child(Some(&panel_izq));
-        scroll_izq.set_min_content_width(320);
+        scroll_izq.set_min_content_width(330);
 
         // Columna derecha: editor JSON completo de contenido.json (diálogos, cinemáticas, secuencias).
-        let panel_der = GtkBox::new(Orientation::Vertical, 6);
+        let panel_der = GtkBox::new(Orientation::Vertical, 0);
         panel_der.set_hexpand(true);
         panel_der.set_vexpand(true);
 
         let barra_json = GtkBox::new(Orientation::Horizontal, 6);
-        let lbl_json = Label::new(Some("contenido.json (diálogos, secuencias, cinemáticas y salida)"));
-        lbl_json.add_css_class("titulo-seccion");
+        barra_json.add_css_class("barra-migas");
+        let lbl_json = Label::new(Some("contenido.json  —  diálogos, secuencias, cinemáticas y salida"));
+        lbl_json.add_css_class("texto-migas");
         lbl_json.set_hexpand(true);
         lbl_json.set_halign(gtk4::Align::Start);
-        let boton_aplicar_json = Button::with_label("Aplicar JSON");
-        boton_aplicar_json.add_css_class("suggested-action");
+        let boton_aplicar_json = Button::with_label("✓ Aplicar JSON");
+        boton_aplicar_json.add_css_class("accion-ejecutar");
         let boton_recargar_json = Button::with_label("Recargar");
         barra_json.append(&lbl_json);
         barra_json.append(&boton_recargar_json);
@@ -112,7 +120,10 @@ impl VistaDeContenido {
 
         let vista_json = TextView::new();
         vista_json.set_monospace(true);
-        vista_json.add_css_class("editor-codigo");
+        vista_json.set_left_margin(12);
+        vista_json.set_right_margin(12);
+        vista_json.set_top_margin(10);
+        vista_json.set_bottom_margin(10);
         let scroll_json = ScrolledWindow::new();
         scroll_json.set_hexpand(true);
         scroll_json.set_vexpand(true);
@@ -120,7 +131,11 @@ impl VistaDeContenido {
         panel_der.append(&scroll_json);
 
         let etiqueta_estado = Label::new(Some(""));
+        etiqueta_estado.add_css_class("texto-migas");
         etiqueta_estado.set_halign(gtk4::Align::Start);
+        etiqueta_estado.set_margin_start(10);
+        etiqueta_estado.set_margin_top(4);
+        etiqueta_estado.set_margin_bottom(4);
         panel_der.append(&etiqueta_estado);
 
         contenedor.append(&scroll_izq);

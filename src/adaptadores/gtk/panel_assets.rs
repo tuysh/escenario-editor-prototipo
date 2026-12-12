@@ -33,17 +33,18 @@ impl VistaDeAssetsYPublicacion {
         contenedor.set_margin_end(8);
 
         // Columna izquierda: manifiesto de assets del nivel activo.
-        let panel_assets = GtkBox::new(Orientation::Vertical, 6);
+        let panel_assets = GtkBox::new(Orientation::Vertical, 0);
         panel_assets.set_hexpand(true);
         panel_assets.set_vexpand(true);
 
         let barra_assets = GtkBox::new(Orientation::Horizontal, 6);
-        let tit_assets = Label::new(Some("Assets del nivel (assets.json)"));
-        tit_assets.add_css_class("titulo-seccion");
+        barra_assets.add_css_class("barra-migas");
+        let tit_assets = Label::new(Some("assets.json  —  manifiesto del nivel"));
+        tit_assets.add_css_class("texto-migas");
         tit_assets.set_hexpand(true);
         tit_assets.set_halign(gtk4::Align::Start);
-        let boton_regenerar = Button::with_label("Regenerar assets.json");
-        boton_regenerar.add_css_class("suggested-action");
+        let boton_regenerar = Button::with_label("↻ Regenerar assets.json");
+        boton_regenerar.add_css_class("accion-primaria");
         barra_assets.append(&tit_assets);
         barra_assets.append(&boton_regenerar);
         panel_assets.append(&barra_assets);
@@ -51,6 +52,10 @@ impl VistaDeAssetsYPublicacion {
         let vista_assets = TextView::new();
         vista_assets.set_editable(false);
         vista_assets.set_monospace(true);
+        vista_assets.set_left_margin(12);
+        vista_assets.set_right_margin(12);
+        vista_assets.set_top_margin(10);
+        vista_assets.set_bottom_margin(10);
         let scroll_assets = ScrolledWindow::new();
         scroll_assets.set_hexpand(true);
         scroll_assets.set_vexpand(true);
@@ -59,10 +64,14 @@ impl VistaDeAssetsYPublicacion {
 
         // Columna derecha: motor local y empaquetado para publicar.
         let panel_pub = GtkBox::new(Orientation::Vertical, 8);
-        panel_pub.set_width_request(380);
-        panel_pub.add_css_class("panel-lateral");
+        panel_pub.set_width_request(390);
+        panel_pub.add_css_class("panel-toolwindow");
+        panel_pub.set_margin_top(6);
+        panel_pub.set_margin_bottom(8);
+        panel_pub.set_margin_start(8);
+        panel_pub.set_margin_end(8);
 
-        let tit_motor = Label::new(Some("Motor escenario-engine local (opcional)"));
+        let tit_motor = Label::new(Some("MOTOR LOCAL (escenario-engine)"));
         tit_motor.add_css_class("titulo-seccion");
         tit_motor.set_halign(gtk4::Align::Start);
         panel_pub.append(&tit_motor);
@@ -72,9 +81,10 @@ impl VistaDeAssetsYPublicacion {
         panel_pub.append(&entrada_motor);
 
         let boton_guardar_motor = Button::with_label("Guardar ruta del motor");
+        boton_guardar_motor.add_css_class("accion-primaria");
         panel_pub.append(&boton_guardar_motor);
 
-        let tit_emp = Label::new(Some("Empaquetar para publicar"));
+        let tit_emp = Label::new(Some("EMPAQUETAR PARA PUBLICAR"));
         tit_emp.add_css_class("titulo-seccion");
         tit_emp.set_halign(gtk4::Align::Start);
         panel_pub.append(&tit_emp);
@@ -96,14 +106,19 @@ impl VistaDeAssetsYPublicacion {
             CheckButton::with_label("Exportar aunque existan errores de validación (modo prototipo)");
         panel_pub.append(&check_forzar);
 
-        let boton_empaquetar = Button::with_label("Empaquetar proyecto");
-        boton_empaquetar.add_css_class("suggested-action");
+        let boton_empaquetar = Button::with_label("📦 Empaquetar proyecto");
+        boton_empaquetar.add_css_class("accion-ejecutar");
         panel_pub.append(&boton_empaquetar);
 
         let vista_reporte = TextView::new();
         vista_reporte.set_editable(false);
         vista_reporte.set_wrap_mode(gtk4::WrapMode::WordChar);
         vista_reporte.set_monospace(true);
+        vista_reporte.add_css_class("consola-texto");
+        vista_reporte.set_left_margin(8);
+        vista_reporte.set_right_margin(8);
+        vista_reporte.set_top_margin(6);
+        vista_reporte.set_bottom_margin(6);
         let scroll_rep = ScrolledWindow::new();
         scroll_rep.set_vexpand(true);
         scroll_rep.set_child(Some(&vista_reporte));

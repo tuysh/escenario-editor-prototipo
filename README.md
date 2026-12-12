@@ -82,8 +82,15 @@ También puedes abrir directamente los niveles de ejemplo de `escenario-engine`:
 cargo run -- ../PardalisEdu/escenario-engine/ejemplo
 ```
 
-## Requisitos de GTK4 por plataforma
+## Interfaz inspirada en IntelliJ IDEA + Codely Theme
 
-- **Linux (Ubuntu / Debian):** `sudo apt-get install libgtk-4-dev pkg-config`
-- **macOS (Homebrew):** `brew install gtk4 pkg-config`
-- **Windows (MSYS2 UCRT64):** `pacman -S mingw-w64-ucrt-x86_64-gtk4 mingw-w64-ucrt-x86_64-pkgconf`
+- Layout estilo **IntelliJ IDEA New UI**: barra superior con *Run Widget* (`▶ Probar`, `🐞 Depurar`, `■`), rieles laterales colapsables (*Tool Window Stripes*), paneles redimensionables (`Paned`), pestañas de editor con subrayado Codely (`#83a598`), atajos de teclado (`Ctrl+S`, `Ctrl+Z`, `Alt+1..4`, `Alt+6`, `F5`) y medidor de RAM en la barra de estado.
+- **Tema Codely** (`Codely`, `Codely Dark` y `Codely Blue` intercambiables desde la barra de estado con cero impacto en RAM).
+- **Fuente predeterminada:** `JetBrains Mono` (con respaldo automático a fuente monoespaciada del sistema si no está instalada).
+
+## Requisitos de GTK4 y fuente por plataforma
+
+- **Linux (Ubuntu / Debian):** `sudo apt-get install libgtk-4-dev pkg-config fonts-jetbrains-mono`
+- **macOS (Homebrew):** `brew install gtk4 pkg-config && brew install --cask font-jetbrains-mono`
+- **Windows (MSYS2 UCRT64):** `pacman -S mingw-w64-ucrt-x86_64-gtk4 mingw-w64-ucrt-x86_64-pkgconf` (e instalar [JetBrains Mono](https://www.jetbrains.com/lp/mono/))
+

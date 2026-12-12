@@ -1,10 +1,10 @@
-//! Lienzo 2D interactivo sobre `gtk4::DrawingArea` + Cairo.
+//! Lienzo 2D interactivo sobre `gtk4::DrawingArea` + Cairo con estética Codely Theme.
 //!
 //! Soporta:
 //! - Arrastrar y soltar piezas desde la paleta (`DropTarget` con clave `pieza:...`).
 //! - Selección por clic, arrastre para mover y agarradera inferior derecha para redimensionar.
 //! - Paneo (arrastre sobre fondo vacío) y zoom con rueda del ratón.
-//! - Dibujo vectorial directo en Cairo (sin bitmaps gigantes en RAM).
+//! - Dibujo vectorial directo en Cairo con fuente JetBrains Mono (sin bitmaps gigantes en RAM).
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -18,6 +18,7 @@ use gtk4::{
     GestureDrag,
 };
 
+use crate::adaptadores::gtk::estilos::VarianteDeTemaCodely;
 use crate::aplicacion::controlador::ControladorDelIde;
 use crate::dominio::geometria::Punto2D;
 use crate::dominio::mapa::{
@@ -25,12 +26,13 @@ use crate::dominio::mapa::{
     ReferenciaDeElemento,
 };
 
-/// Estado ligero de cámara 2D (zoom y desplazamiento) y operación de arrastre en curso.
+/// Estado ligero de cámara 2D (zoom, desplazamiento, tema activo) y arrastre en curso.
 #[derive(Debug, Clone)]
 pub struct EstadoDelLienzo {
     pub zoom: f64,
     pub desplazamiento_x: f64,
     pub desplazamiento_y: f64,
+    pub tema: VarianteDeTemaCodely,
     modo_arrastre: ModoDeArrastre,
 }
 
@@ -55,8 +57,9 @@ impl Default for EstadoDelLienzo {
     fn default() -> Self {
         Self {
             zoom: 0.55,
-            desplazamiento_x: 24.0,
-            desplazamiento_y: 24.0,
+            desplazamiento_x: 32.0,
+            desplazamiento_y: 36.0,
+            tema: VarianteDeTemaCodely::Codely,
             modo_arrastre: ModoDeArrastre::Ninguno,
         }
     }
@@ -76,8 +79,8 @@ impl EstadoDelLienzo {
 
     pub fn centrar(&mut self) {
         self.zoom = 0.55;
-        self.desplazamiento_x = 24.0;
-        self.desplazamiento_y = 24.0;
+        self.desplazamiento_x = 32.0;
+        self.desplazamiento_y = 36.0;
     }
 }
 
@@ -90,8 +93,9 @@ pub fn crear_lienzo_mapa(
     let area = DrawingArea::new();
     area.set_hexpand(true);
     area.set_vexpand(true);
-    area.set_content_width(680);
-    area.set_content_height(460);
+    area.set_focusable(true);
+    area.set_content_width(640);
+    area.set_content_height(420);
 
     // 1. Dibujo vectorial Cairo bajo demanda.
     {
@@ -122,6 +126,7 @@ pub fn crear_lienzo_mapa(
                 .soltar_pieza_en_mapa(pieza, punto_mapa)
                 .is_some();
             if insertado {
+                area_ref.grab_focus();
                 area_ref.queue_draw();
                 notificar();
             }
@@ -138,6 +143,7 @@ pub fn crear_lienzo_mapa(
         let notificar = Rc::clone(&al_cambiar);
         let area_ref = area.clone();
         gesto_clic.connect_pressed(move |_gesto, _n, x, y| {
+            area_ref.grab_focus();
             let zoom = estado.borrow().zoom;
             let punto_mapa = estado.borrow().pantalla_a_mapa(x, y);
             let radio = 18.0 / zoom;
@@ -159,7 +165,6 @@ pub fn crear_lienzo_mapa(
             let radio = 18.0 / est.zoom;
 
             let mut c = ctrl.borrow_mut();
-            // Comprobar primero si se agarró la esquina de redimensionamiento del elemento activo.
             if let Some(seleccionado) = c.elemento_seleccionado() {
                 if let Some(nivel) = c.nivel_activo() {
                     if nivel
@@ -288,16 +293,36 @@ fn dibujar_escenario(
     controlador: &ControladorDelIde,
     estado: &EstadoDelLienzo,
 ) {
-    // Fondo oscuro suave del área de trabajo.
-    cr.set_source_rgb(0.11, 0.13, 0.16);
+    let (exterior, lienzo, cuadricula, borde) = estado.tema.colores_cairo();
+
+    // Fuente JetBrains Mono para todo el dibujo vectorial del lienzo.
+    cr.select_font_face(
+        "JetBrains Mono",
+        cairo::FontSlant::Normal,
+        cairo::FontWeight::Normal,
+    );
+
+    cr.set_source_rgb(exterior.0, exterior.1, exterior.2);
     cr.rectangle(0.0, 0.0, ancho, alto);
     let _ = cr.fill();
 
     let Some(nivel) = controlador.nivel_activo() else {
-        cr.set_source_rgb(0.82, 0.85, 0.90);
-        cr.set_font_size(16.0);
-        cr.move_to(32.0, 60.0);
-        let _ = cr.show_text("Abre o crea un proyecto para empezar a diseñar niveles.");
+        // Pantalla de bienvenida sobria estilo IntelliJ Empty State.
+        let centro_x = (ancho * 0.5 - 230.0).max(24.0);
+        let centro_y = (alto * 0.42).max(60.0);
+        cr.set_source_rgb(0.235, 1.0, 0.392); // #3cff64 Codely mint
+        cr.set_font_size(18.0);
+        cr.move_to(centro_x, centro_y);
+        let _ = cr.show_text("Escenario Editor  •  Pardalis 3.0");
+
+        cr.set_source_rgb(0.922, 0.859, 0.698); // #ebdbb2 Codely fg
+        cr.set_font_size(13.0);
+        cr.move_to(centro_x, centro_y + 30.0);
+        let _ = cr.show_text("• Pulsa «Abrir» para cargar un proyecto o ejemplo");
+        cr.move_to(centro_x, centro_y + 52.0);
+        let _ = cr.show_text("• Pulsa «Nuevo» para crear un nivel listo para jugar");
+        cr.move_to(centro_x, centro_y + 74.0);
+        let _ = cr.show_text("• Atajos: Ctrl+S guardar | Ctrl+Z deshacer | F5 probar");
         return;
     };
 
@@ -309,7 +334,14 @@ fn dibujar_escenario(
     cr.translate(estado.desplazamiento_x, estado.desplazamiento_y);
     cr.scale(estado.zoom, estado.zoom);
 
-    dibujar_fondo_y_cuadricula(cr, mapa, controlador.paso_cuadricula());
+    dibujar_fondo_y_cuadricula(
+        cr,
+        mapa,
+        controlador.paso_cuadricula(),
+        lienzo,
+        cuadricula,
+        borde,
+    );
 
     if visibilidad.piso {
         dibujar_piso(cr, mapa, seleccionado);
@@ -330,15 +362,15 @@ fn dibujar_escenario(
         dibujar_puntos_e_inicio(cr, mapa, seleccionado);
     }
 
-    // Agarradera de redimensionamiento en la esquina inferior derecha del elemento seleccionado.
+    // Agarradera de redimensionamiento en verde menta Codely (#3cff64).
     if let Some(ref_sel) = seleccionado {
         if let Some(rect) = mapa.rectangulo_redimensionable(ref_sel) {
             let esquina = rect.esquina_inferior_derecha();
             let tam = 14.0 / estado.zoom;
-            cr.set_source_rgb(1.0, 0.95, 0.35);
+            cr.set_source_rgb(0.235, 1.0, 0.392);
             cr.rectangle(esquina.x - tam * 0.5, esquina.y - tam * 0.5, tam, tam);
             let _ = cr.fill_preserve();
-            cr.set_source_rgb(0.1, 0.1, 0.1);
+            cr.set_source_rgb(0.055, 0.059, 0.067);
             cr.set_line_width(2.0 / estado.zoom);
             let _ = cr.stroke();
         }
@@ -346,30 +378,40 @@ fn dibujar_escenario(
 
     let _ = cr.restore();
 
-    // Leyenda compacta de ayuda en la esquina superior izquierda.
-    cr.set_source_rgba(0.08, 0.09, 0.12, 0.82);
-    cr.rectangle(10.0, 10.0, 390.0, 26.0);
+    // Pastilla flotante discreta en la esquina inferior izquierda (sin tapar la cabecera).
+    let y_pill = (alto - 32.0).max(8.0);
+    cr.set_source_rgba(exterior.0, exterior.1, exterior.2, 0.88);
+    cr.rectangle(10.0, y_pill, 430.0, 22.0);
     let _ = cr.fill();
-    cr.set_source_rgb(0.88, 0.91, 0.95);
-    cr.set_font_size(12.0);
-    cr.move_to(18.0, 27.0);
+    cr.set_source_rgb(0.659, 0.600, 0.518); // #a89984
+    cr.set_font_size(11.5);
+    cr.move_to(18.0, y_pill + 15.0);
     let _ = cr.show_text(&format!(
-        "Arrastra piezas desde la izquierda | Zoom {:.0}% | Cuadrícula {:.0}px",
+        "Mapa {}x{}px | Zoom {:.0}% | Cuadrícula {:.0}px | Arrastra para mover",
+        mapa.ancho_en_pixeles() as i64,
+        mapa.alto_en_pixeles() as i64,
         estado.zoom * 100.0,
         controlador.paso_cuadricula()
     ));
 }
 
-fn dibujar_fondo_y_cuadricula(cr: &cairo::Context, mapa: &MapaDelNivel, paso: f64) {
+fn dibujar_fondo_y_cuadricula(
+    cr: &cairo::Context,
+    mapa: &MapaDelNivel,
+    paso: f64,
+    lienzo: (f64, f64, f64),
+    cuadricula: (f64, f64, f64),
+    borde: (f64, f64, f64),
+) {
     let ancho = mapa.ancho_en_pixeles();
     let alto = mapa.alto_en_pixeles();
 
-    cr.set_source_rgb(0.16, 0.19, 0.23);
+    cr.set_source_rgb(lienzo.0, lienzo.1, lienzo.2);
     cr.rectangle(0.0, 0.0, ancho, alto);
     let _ = cr.fill();
 
     let paso_dibujo = if paso >= 20.0 { paso } else { 64.0 };
-    cr.set_source_rgba(1.0, 1.0, 1.0, 0.06);
+    cr.set_source_rgb(cuadricula.0, cuadricula.1, cuadricula.2);
     cr.set_line_width(1.0);
     let mut x = 0.0;
     while x <= ancho {
@@ -385,8 +427,18 @@ fn dibujar_fondo_y_cuadricula(cr: &cairo::Context, mapa: &MapaDelNivel, paso: f6
     }
     let _ = cr.stroke();
 
-    cr.set_source_rgba(0.6, 0.72, 0.88, 0.45);
-    cr.set_line_width(3.0);
+    // Reglas discretas cada 256px en la parte superior del tablero.
+    cr.set_source_rgb(0.478, 0.447, 0.361); // #7a725c
+    cr.set_font_size(12.0);
+    let mut rx = 0.0;
+    while rx <= ancho {
+        cr.move_to(rx + 4.0, -8.0);
+        let _ = cr.show_text(&format!("{}", rx as i64));
+        rx += 256.0;
+    }
+
+    cr.set_source_rgb(borde.0, borde.1, borde.2);
+    cr.set_line_width(2.5);
     cr.rectangle(0.0, 0.0, ancho, alto);
     let _ = cr.stroke();
 }
@@ -399,19 +451,20 @@ fn dibujar_piso(
     for area in &mapa.piso {
         let es_sel = seleccionado == Some(ReferenciaDeElemento::Piso(area.id_objeto));
         trazar_forma(cr, &area.forma);
-        cr.set_source_rgba(0.22, 0.78, 0.45, 0.25);
+        // Codely bright_aqua #8ec07c
+        cr.set_source_rgba(0.557, 0.753, 0.486, 0.18);
         let _ = cr.fill_preserve();
         if es_sel {
-            cr.set_source_rgb(1.0, 0.95, 0.35);
+            cr.set_source_rgb(0.235, 1.0, 0.392);
             cr.set_line_width(4.0);
         } else {
-            cr.set_source_rgba(0.28, 0.88, 0.52, 0.85);
+            cr.set_source_rgba(0.557, 0.753, 0.486, 0.85);
             cr.set_line_width(2.0);
         }
         let _ = cr.stroke();
 
         if let Some(caja) = area.forma.caja_envolvente() {
-            dibujar_etiqueta(cr, caja.x + 8.0, caja.y + 22.0, &format!("Piso: {}", area.nombre));
+            dibujar_etiqueta(cr, caja.x + 8.0, caja.y + 20.0, &format!("piso: {}", area.nombre));
         }
     }
 }
@@ -424,36 +477,40 @@ fn dibujar_zonas_y_salida(
     for zona in &mapa.zonas {
         let es_sel = seleccionado == Some(ReferenciaDeElemento::Zona(zona.id_objeto));
         trazar_forma(cr, &zona.forma);
-        cr.set_source_rgba(0.25, 0.55, 0.96, 0.22);
+        // Codely blue #458588
+        cr.set_source_rgba(0.271, 0.522, 0.533, 0.24);
         let _ = cr.fill_preserve();
-        cr.set_source_rgb(
-            if es_sel { 1.0 } else { 0.35 },
-            if es_sel { 0.95 } else { 0.65 },
-            if es_sel { 0.35 } else { 1.0 },
-        );
-        cr.set_line_width(if es_sel { 4.0 } else { 2.0 });
+        if es_sel {
+            cr.set_source_rgb(0.235, 1.0, 0.392);
+            cr.set_line_width(4.0);
+        } else {
+            cr.set_source_rgb(0.514, 0.647, 0.596); // #83a598
+            cr.set_line_width(2.0);
+        }
         let _ = cr.stroke();
 
         if let Some(caja) = zona.forma.caja_envolvente() {
-            dibujar_etiqueta(cr, caja.x + 8.0, caja.y + 22.0, &format!("Zona: {}", zona.nombre));
+            dibujar_etiqueta(cr, caja.x + 8.0, caja.y + 20.0, &format!("zona: {}", zona.nombre));
         }
     }
 
     if let Some(salida) = &mapa.salida {
         let es_sel = seleccionado == Some(ReferenciaDeElemento::Salida(salida.id_objeto));
         trazar_forma(cr, &salida.forma);
-        cr.set_source_rgba(0.68, 0.35, 0.95, 0.30);
+        // Codely purple #a96bc0
+        cr.set_source_rgba(0.663, 0.420, 0.753, 0.28);
         let _ = cr.fill_preserve();
-        cr.set_source_rgb(
-            if es_sel { 1.0 } else { 0.78 },
-            if es_sel { 0.95 } else { 0.45 },
-            if es_sel { 0.35 } else { 1.0 },
-        );
-        cr.set_line_width(if es_sel { 4.0 } else { 2.5 });
+        if es_sel {
+            cr.set_source_rgb(0.235, 1.0, 0.392);
+            cr.set_line_width(4.0);
+        } else {
+            cr.set_source_rgb(0.663, 0.420, 0.753);
+            cr.set_line_width(2.5);
+        }
         let _ = cr.stroke();
 
         if let Some(caja) = salida.forma.caja_envolvente() {
-            dibujar_etiqueta(cr, caja.x + 8.0, caja.y + 22.0, "Salida");
+            dibujar_etiqueta(cr, caja.x + 8.0, caja.y + 20.0, "salida");
         }
     }
 }
@@ -469,31 +526,36 @@ fn dibujar_decorado(
         cr.rectangle(r.x, r.y, r.ancho, r.alto);
 
         match obj.clase {
-            ClaseDeDecorado::Parado => cr.set_source_rgba(0.90, 0.30, 0.28, 0.42),
-            ClaseDeDecorado::Plano => cr.set_source_rgba(0.96, 0.62, 0.20, 0.35),
-            ClaseDeDecorado::Colgado => cr.set_source_rgba(0.96, 0.82, 0.25, 0.35),
+            ClaseDeDecorado::Parado => cr.set_source_rgba(0.984, 0.286, 0.204, 0.30), // #fb4934
+            ClaseDeDecorado::Plano => cr.set_source_rgba(0.996, 0.502, 0.098, 0.26),  // #fe8019
+            ClaseDeDecorado::Colgado => cr.set_source_rgba(0.980, 0.741, 0.184, 0.24), // #fabd2f
         }
         let _ = cr.fill_preserve();
 
+        if obj.clase != ClaseDeDecorado::Parado {
+            cr.set_dash(&[8.0, 5.0], 0.0);
+        }
+
         if es_sel {
-            cr.set_source_rgb(1.0, 0.95, 0.35);
+            cr.set_source_rgb(0.235, 1.0, 0.392);
             cr.set_line_width(4.0);
         } else {
             match obj.clase {
-                ClaseDeDecorado::Parado => cr.set_source_rgb(0.98, 0.42, 0.38),
-                ClaseDeDecorado::Plano => cr.set_source_rgb(0.98, 0.70, 0.28),
-                ClaseDeDecorado::Colgado => cr.set_source_rgb(1.0, 0.88, 0.38),
+                ClaseDeDecorado::Parado => cr.set_source_rgb(0.984, 0.286, 0.204),
+                ClaseDeDecorado::Plano => cr.set_source_rgb(0.996, 0.502, 0.098),
+                ClaseDeDecorado::Colgado => cr.set_source_rgb(0.980, 0.741, 0.184),
             }
             cr.set_line_width(2.0);
         }
         let _ = cr.stroke();
+        cr.set_dash(&[], 0.0);
 
         let texto = if obj.asset.is_empty() {
             format!("{} ({})", obj.nombre, obj.clase.como_texto())
         } else {
             format!("{} [{}]", obj.nombre, obj.asset)
         };
-        dibujar_etiqueta(cr, r.x + 6.0, r.y + 20.0, &texto);
+        dibujar_etiqueta(cr, r.x + 6.0, r.y + 19.0, &texto);
     }
 }
 
@@ -507,10 +569,10 @@ fn dibujar_telones(
         cr.move_to(telon.inicio.x, telon.inicio.y);
         cr.line_to(telon.fin.x, telon.fin.y);
         if es_sel {
-            cr.set_source_rgb(1.0, 0.95, 0.35);
+            cr.set_source_rgb(0.235, 1.0, 0.392);
             cr.set_line_width(8.0);
         } else {
-            cr.set_source_rgb(0.20, 0.85, 0.92);
+            cr.set_source_rgb(0.514, 0.647, 0.596); // #83a598
             cr.set_line_width(6.0);
         }
         let _ = cr.stroke();
@@ -521,7 +583,7 @@ fn dibujar_telones(
             cr,
             medio_x + 8.0,
             medio_y - 8.0,
-            &format!("Telón: {} ({:.0}px)", telon.nombre, telon.alto_en_pixeles),
+            &format!("telon: {} ({:.0}px)", telon.nombre, telon.alto_en_pixeles),
         );
     }
 }
@@ -534,15 +596,16 @@ fn dibujar_npcs(
     for npc in &mapa.npcs {
         let es_sel = seleccionado == Some(ReferenciaDeElemento::Npc(npc.id_objeto));
         let p = npc.posicion;
-        cr.arc(p.x, p.y, 16.0, 0.0, std::f64::consts::TAU);
-        cr.set_source_rgb(0.98, 0.76, 0.22);
+        cr.arc(p.x, p.y, 15.0, 0.0, std::f64::consts::TAU);
+        cr.set_source_rgb(0.980, 0.741, 0.184); // #fabd2f
         let _ = cr.fill_preserve();
-        cr.set_source_rgb(
-            if es_sel { 1.0 } else { 0.15 },
-            if es_sel { 1.0 } else { 0.12 },
-            if es_sel { 1.0 } else { 0.08 },
-        );
-        cr.set_line_width(if es_sel { 4.0 } else { 2.0 });
+        if es_sel {
+            cr.set_source_rgb(0.235, 1.0, 0.392);
+            cr.set_line_width(4.0);
+        } else {
+            cr.set_source_rgb(0.098, 0.106, 0.122);
+            cr.set_line_width(2.0);
+        }
         let _ = cr.stroke();
 
         let flecha = match npc.mira {
@@ -553,7 +616,7 @@ fn dibujar_npcs(
             cr,
             p.x + 20.0,
             p.y + 5.0,
-            &format!("NPC {} ({}) {flecha}", npc.nombre, npc.id_personaje),
+            &format!("npc: {} ({}) {flecha}", npc.nombre, npc.id_personaje),
         );
     }
 }
@@ -566,15 +629,20 @@ fn dibujar_puntos_e_inicio(
     for punto in &mapa.puntos {
         let es_sel = seleccionado == Some(ReferenciaDeElemento::Punto(punto.id_objeto));
         let p = punto.posicion;
-        cr.move_to(p.x, p.y - 12.0);
-        cr.line_to(p.x + 12.0, p.y);
-        cr.line_to(p.x, p.y + 12.0);
-        cr.line_to(p.x - 12.0, p.y);
+        cr.move_to(p.x, p.y - 11.0);
+        cr.line_to(p.x + 11.0, p.y);
+        cr.line_to(p.x, p.y + 11.0);
+        cr.line_to(p.x - 11.0, p.y);
         cr.close_path();
-        cr.set_source_rgb(0.95, 0.35, 0.72);
+        cr.set_source_rgb(0.922, 0.392, 0.725); // #eb64b9
         let _ = cr.fill_preserve();
-        cr.set_source_rgb(1.0, 1.0, if es_sel { 0.3 } else { 1.0 });
-        cr.set_line_width(if es_sel { 4.0 } else { 2.0 });
+        if es_sel {
+            cr.set_source_rgb(0.235, 1.0, 0.392);
+            cr.set_line_width(4.0);
+        } else {
+            cr.set_source_rgb(0.922, 0.859, 0.698);
+            cr.set_line_width(1.8);
+        }
         let _ = cr.stroke();
         dibujar_etiqueta(cr, p.x + 16.0, p.y + 4.0, &punto.nombre);
     }
@@ -582,21 +650,22 @@ fn dibujar_puntos_e_inicio(
     if let Some(inicio) = &mapa.inicio_jugador {
         let es_sel = seleccionado == Some(ReferenciaDeElemento::InicioJugador(inicio.id_objeto));
         let p = inicio.posicion;
-        cr.arc(p.x, p.y, 18.0, 0.0, std::f64::consts::TAU);
-        cr.set_source_rgb(0.18, 0.88, 0.76);
+        cr.arc(p.x, p.y, 17.0, 0.0, std::f64::consts::TAU);
+        cr.set_source_rgb(0.235, 1.0, 0.392); // #3cff64
         let _ = cr.fill_preserve();
-        cr.set_source_rgb(
-            if es_sel { 1.0 } else { 0.05 },
-            if es_sel { 0.95 } else { 0.25 },
-            if es_sel { 0.35 } else { 0.22 },
-        );
-        cr.set_line_width(if es_sel { 4.5 } else { 2.5 });
+        if es_sel {
+            cr.set_source_rgb(0.922, 0.859, 0.698);
+            cr.set_line_width(4.0);
+        } else {
+            cr.set_source_rgb(0.055, 0.059, 0.067);
+            cr.set_line_width(2.5);
+        }
         let _ = cr.stroke();
         let flecha = match inicio.mira {
             DireccionDeMirada::Derecha => "→",
             DireccionDeMirada::Izquierda => "←",
         };
-        dibujar_etiqueta(cr, p.x + 22.0, p.y + 5.0, &format!("Inicio jugador {flecha}"));
+        dibujar_etiqueta(cr, p.x + 22.0, p.y + 5.0, &format!("inicioJugador {flecha}"));
     }
 }
 
@@ -618,11 +687,11 @@ fn trazar_forma(cr: &cairo::Context, forma: &FormaDeArea) {
 }
 
 fn dibujar_etiqueta(cr: &cairo::Context, x: f64, y: f64, texto: &str) {
-    cr.set_font_size(14.0);
-    cr.set_source_rgba(0.05, 0.06, 0.08, 0.85);
+    cr.set_font_size(13.0);
+    cr.set_source_rgba(0.055, 0.059, 0.067, 0.90);
     cr.move_to(x + 1.0, y + 1.0);
     let _ = cr.show_text(texto);
-    cr.set_source_rgb(0.96, 0.97, 0.99);
+    cr.set_source_rgb(0.922, 0.859, 0.698); // #ebdbb2 Codely fg
     cr.move_to(x, y);
     let _ = cr.show_text(texto);
 }
