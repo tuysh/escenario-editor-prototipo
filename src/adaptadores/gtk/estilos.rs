@@ -487,6 +487,184 @@ button.boton-estado:hover {{
   background-color: {bg1};
   color: #ebdbb2;
 }}
+
+/* --- Pantalla de Bienvenida estilo IntelliJ IDEA Welcome Screen --- */
+.bienvenida-sidebar {{
+  background-color: {dark};
+  border-right: 1px solid {darker};
+  padding: 20px 14px;
+}}
+
+.bienvenida-contenido {{
+  background-color: {bg};
+  padding: 24px 32px;
+}}
+
+.emblema-grande {{
+  background: linear-gradient(135deg, #458588, #3cff64);
+  color: #0e0f11;
+  font-weight: 800;
+  font-size: 20px;
+  border-radius: 10px;
+  padding: 10px 14px;
+}}
+
+.titulo-bienvenida {{
+  color: #ebdbb2;
+  font-weight: 700;
+  font-size: 16px;
+}}
+
+.titulo-pagina-bienvenida {{
+  color: #ebdbb2;
+  font-weight: 700;
+  font-size: 18px;
+}}
+
+.subtitulo-bienvenida {{
+  color: #a89984;
+  font-size: 12px;
+}}
+
+button.nav-bienvenida {{
+  background-color: transparent;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  padding: 8px 12px;
+  color: #a89984;
+  font-weight: 600;
+}}
+
+button.nav-bienvenida:hover {{
+  background-color: {bg1};
+  color: #ebdbb2;
+}}
+
+button.nav-bienvenida.activa {{
+  background-color: {bg2};
+  border-color: #83a598;
+  color: #ebdbb2;
+}}
+
+.tarjeta-proyecto {{
+  background-color: {bg0};
+  border: 1px solid {bg1};
+  border-radius: 8px;
+  padding: 10px 14px;
+}}
+
+.tarjeta-proyecto:hover {{
+  background-color: {bg1};
+  border-color: #83a598;
+}}
+
+.avatar-proyecto {{
+  background-color: {bg2};
+  border: 1px solid #83a598;
+  color: #3cff64;
+  font-weight: 700;
+  font-size: 14px;
+  border-radius: 8px;
+  min-width: 40px;
+  min-height: 40px;
+}}
+
+.titulo-proyecto-tarjeta {{
+  color: #ebdbb2;
+  font-weight: 700;
+  font-size: 13.5px;
+}}
+
+.ruta-proyecto {{
+  color: #a89984;
+  font-size: 11.5px;
+}}
+
+.banner-destino {{
+  background-color: {bg0};
+  border: 1px solid {bg2};
+  border-left: 3px solid #83a598;
+  border-radius: 6px;
+  padding: 8px 12px;
+  color: #8ec07c;
+  font-size: 12px;
+}}
+
+.banner-error {{
+  background-color: rgba(204, 36, 29, 0.16);
+  border: 1px solid #fb4934;
+  border-radius: 6px;
+  padding: 8px 12px;
+  color: #fb4934;
+  font-size: 12px;
+}}
+
+/* --- Explorador Visual de Assets estilo Godot --- */
+flowboxchild {{
+  padding: 2px;
+  border-radius: 6px;
+}}
+
+flowboxchild:selected {{
+  background-color: transparent;
+}}
+
+.tarjeta-asset {{
+  background-color: {bg0};
+  border: 1px solid {bg1};
+  border-radius: 7px;
+  padding: 6px;
+}}
+
+.tarjeta-asset:hover {{
+  background-color: {bg1};
+  border-color: #83a598;
+}}
+
+.tarjeta-asset-activa {{
+  background-color: {bg2};
+  border: 1.5px solid #3cff64;
+  border-radius: 7px;
+  padding: 6px;
+}}
+
+.etiqueta-clave-asset {{
+  color: #ebdbb2;
+  font-size: 11px;
+  font-weight: 600;
+}}
+
+.insignia-tipo-asset {{
+  color: #a89984;
+  font-size: 10px;
+}}
+
+button.pildora-filtro {{
+  background-color: {bg0};
+  border: 1px solid {bg1};
+  border-radius: 14px;
+  padding: 3px 10px;
+  font-size: 11.5px;
+  color: #a89984;
+}}
+
+button.pildora-filtro:hover {{
+  background-color: {bg1};
+  color: #ebdbb2;
+}}
+
+button.pildora-filtro.activa {{
+  background-color: rgba(131, 165, 152, 0.22);
+  border-color: #83a598;
+  color: #ebdbb2;
+  font-weight: 700;
+}}
+
+.panel-detalle-asset {{
+  background-color: {bg0};
+  border-top: 1px solid {bg1};
+  padding: 10px 12px;
+}}
 "#
     )
 }

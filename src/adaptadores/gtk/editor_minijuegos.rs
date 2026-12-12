@@ -1,7 +1,7 @@
 //! Pestaña "Minijuegos": editor básico de minijuegos para escenario-engine con plantillas
 //! de Pardalis, inserción rápida de API y revisión estática del contrato.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gtk4::prelude::*;
@@ -18,6 +18,7 @@ pub struct VistaDeMinijuegos {
     lista_minijuegos: ListBox,
     vista_codigo: TextView,
     etiqueta_revision: Label,
+    bloqueando_lista: Cell<bool>,
 }
 
 impl VistaDeMinijuegos {
@@ -131,20 +132,27 @@ impl VistaDeMinijuegos {
             lista_minijuegos,
             vista_codigo,
             etiqueta_revision,
+            bloqueando_lista: Cell::new(false),
         });
 
-        // Seleccionar un minijuego en la lista.
+        // Seleccionar un minijuego en la lista (protegido contra reentrada).
         {
             let ctrl = Rc::clone(&controlador);
             let v = Rc::clone(&vista);
             vista.lista_minijuegos.connect_row_selected(move |_lista, fila| {
+                if v.bloqueando_lista.get() {
+                    return;
+                }
                 let Some(fila) = fila else {
                     return;
                 };
                 if let Some(etiqueta) = fila.child().and_then(|w| w.downcast::<Label>().ok()) {
                     let nombre = etiqueta.text().to_string();
-                    ctrl.borrow_mut().seleccionar_minijuego(&nombre);
-                    v.cargar_codigo_activo(&ctrl.borrow());
+                    {
+                        ctrl.borrow_mut().seleccionar_minijuego(&nombre);
+                    }
+                    let c = ctrl.borrow();
+                    v.cargar_codigo_activo(&c);
                 }
             });
         }
@@ -166,11 +174,14 @@ impl VistaDeMinijuegos {
                     .get(idx)
                     .copied()
                     .unwrap_or(PlantillaDeMinijuego::TocarYEscuchar);
-                match ctrl.borrow_mut().crear_minijuego(&nombre, &objetivo, plantilla) {
+                let res = {
+                    ctrl.borrow_mut()
+                        .crear_minijuego(&nombre, &objetivo, plantilla)
+                };
+                match res {
                     Ok(_) => {
                         entrada_nombre.set_text("");
                         entrada_objetivo.set_text("");
-                        v.refrescar(&ctrl.borrow());
                         notificar();
                     }
                     Err(err) => v.etiqueta_revision.set_text(&format!("Error: {err}")),
@@ -186,11 +197,12 @@ impl VistaDeMinijuegos {
             boton_guardar.connect_clicked(move |_| {
                 let buf = v.vista_codigo.buffer();
                 let codigo = buf.text(&buf.start_iter(), &buf.end_iter(), false).to_string();
-                match ctrl.borrow_mut().actualizar_codigo_minijuego_activo(codigo) {
-                    Ok(()) => {
-                        v.mostrar_revision(&ctrl.borrow());
-                        notificar();
-                    }
+                let res = {
+                    ctrl.borrow_mut()
+                        .actualizar_codigo_minijuego_activo(codigo)
+                };
+                match res {
+                    Ok(()) => notificar(),
                     Err(err) => v.etiqueta_revision.set_text(&format!("Error: {err}")),
                 }
             });
@@ -203,8 +215,11 @@ impl VistaDeMinijuegos {
             boton_revisar.connect_clicked(move |_| {
                 let buf = v.vista_codigo.buffer();
                 let codigo = buf.text(&buf.start_iter(), &buf.end_iter(), false).to_string();
-                let _ = ctrl.borrow_mut().actualizar_codigo_minijuego_activo(codigo);
-                v.mostrar_revision(&ctrl.borrow());
+                {
+                    let _ = ctrl.borrow_mut().actualizar_codigo_minijuego_activo(codigo);
+                }
+                let c = ctrl.borrow();
+                v.mostrar_revision(&c);
             });
         }
 
@@ -229,6 +244,7 @@ impl VistaDeMinijuegos {
     }
 
     pub fn refrescar(&self, controlador: &ControladorDelIde) {
+        self.bloqueando_lista.set(true);
         while let Some(hijo) = self.lista_minijuegos.first_child() {
             self.lista_minijuegos.remove(&hijo);
         }
@@ -242,6 +258,7 @@ impl VistaDeMinijuegos {
                 self.lista_minijuegos.append(&lbl);
             }
         }
+        self.bloqueando_lista.set(false);
         self.cargar_codigo_activo(controlador);
     }
 

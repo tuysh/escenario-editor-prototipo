@@ -1,10 +1,11 @@
 //! Lienzo 2D interactivo sobre `gtk4::DrawingArea` + Cairo con estética Codely Theme.
 //!
 //! Soporta:
-//! - Arrastrar y soltar piezas desde la paleta (`DropTarget` con clave `pieza:...`).
-//! - Selección por clic, arrastre para mover y agarradera inferior derecha para redimensionar.
-//! - Paneo (arrastre sobre fondo vacío) y zoom con rueda del ratón.
-//! - Dibujo vectorial directo en Cairo con fuente JetBrains Mono (sin bitmaps gigantes en RAM).
+//! - Arrastrar y soltar piezas (`pieza:...`), assets visuales del dock Godot (`asset:<clave>:<modo>`)
+//!   y archivos externos `.svg` desde el sistema operativo (`gdk::FileList`).
+//! - Dibujo real de los SVGs de `suelo`, `telones`, `decorado`, `npcs` e `inicioJugador`
+//!   usando `CacheDeEscenasSvg` sin mantener bitmaps pesados en RAM.
+//! - Selección por clic, arrastre para mover, agarradera para redimensionar, paneo y zoom.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -19,11 +20,15 @@ use gtk4::{
 };
 
 use crate::adaptadores::gtk::estilos::VarianteDeTemaCodely;
+use crate::adaptadores::gtk::svg_cairo::{
+    dibujar_escena_svg, dibujar_escena_svg_estirada, CacheDeEscenasSvg,
+};
 use crate::aplicacion::controlador::ControladorDelIde;
+use crate::dominio::assets::EntradaDeAsset;
 use crate::dominio::geometria::Punto2D;
 use crate::dominio::mapa::{
-    ClaseDeDecorado, DireccionDeMirada, FormaDeArea, MapaDelNivel, PiezaDePaleta,
-    ReferenciaDeElemento,
+    ClaseDeDecorado, DireccionDeMirada, FormaDeArea, MapaDelNivel, ModoDeColocacionDeAsset,
+    PiezaDePaleta, ReferenciaDeElemento,
 };
 
 /// Estado ligero de cámara 2D (zoom, desplazamiento, tema activo) y arrastre en curso.
@@ -84,10 +89,11 @@ impl EstadoDelLienzo {
     }
 }
 
-/// Construye el widget `DrawingArea` conectado al `ControladorDelIde` y a un callback de refresco.
+/// Construye el widget `DrawingArea` conectado al `ControladorDelIde` y a la caché SVG.
 pub fn crear_lienzo_mapa(
     controlador: Rc<RefCell<ControladorDelIde>>,
     estado_lienzo: Rc<RefCell<EstadoDelLienzo>>,
+    cache_svg: Rc<CacheDeEscenasSvg>,
     al_cambiar: Rc<dyn Fn()>,
 ) -> DrawingArea {
     let area = DrawingArea::new();
@@ -101,36 +107,93 @@ pub fn crear_lienzo_mapa(
     {
         let ctrl = Rc::clone(&controlador);
         let estado = Rc::clone(&estado_lienzo);
+        let cache = Rc::clone(&cache_svg);
         area.set_draw_func(move |_area, cr, ancho, alto| {
-            dibujar_escenario(cr, ancho as f64, alto as f64, &ctrl.borrow(), &estado.borrow());
+            let c = ctrl.borrow();
+            let est = estado.borrow();
+            dibujar_escenario(cr, ancho as f64, alto as f64, &c, &est, &cache);
         });
     }
 
-    // 2. Arrastrar y soltar piezas desde la paleta.
-    let destino_soltar = DropTarget::new(glib::Type::STRING, gdk::DragAction::COPY);
+    // 2. Arrastrar y soltar: piezas (`pieza:...`), assets estilo Godot (`asset:...`) o archivos `.svg`.
+    let destino_soltar = DropTarget::new(glib::Type::INVALID, gdk::DragAction::COPY);
+    destino_soltar.set_types(&[glib::Type::STRING, gdk::FileList::static_type()]);
     {
         let ctrl = Rc::clone(&controlador);
         let estado = Rc::clone(&estado_lienzo);
+        let cache = Rc::clone(&cache_svg);
         let notificar = Rc::clone(&al_cambiar);
         let area_ref = area.clone();
         destino_soltar.connect_drop(move |_target, valor, x, y| {
-            let Ok(clave) = valor.get::<String>() else {
-                return false;
-            };
-            let Some(pieza) = PiezaDePaleta::desde_clave_drag(&clave) else {
-                return false;
-            };
             let punto_mapa = estado.borrow().pantalla_a_mapa(x, y);
-            let insertado = ctrl
-                .borrow_mut()
-                .soltar_pieza_en_mapa(pieza, punto_mapa)
-                .is_some();
-            if insertado {
-                area_ref.grab_focus();
-                area_ref.queue_draw();
-                notificar();
+
+            if let Ok(texto) = valor.get::<String>() {
+                if let Some(pieza) = PiezaDePaleta::desde_clave_drag(&texto) {
+                    let insertado = {
+                        ctrl.borrow_mut()
+                            .soltar_pieza_en_mapa(pieza, punto_mapa)
+                            .is_some()
+                    };
+                    if insertado {
+                        area_ref.grab_focus();
+                        area_ref.queue_draw();
+                        notificar();
+                    }
+                    return insertado;
+                }
+
+                if let Some(resto) = texto.strip_prefix("asset:") {
+                    let mut partes = resto.splitn(2, ':');
+                    let clave = partes.next().unwrap_or("");
+                    let modo = partes
+                        .next()
+                        .and_then(ModoDeColocacionDeAsset::desde_clave)
+                        .unwrap_or(ModoDeColocacionDeAsset::Automatico);
+                    let resultado = {
+                        ctrl.borrow_mut()
+                            .colocar_asset_en_mapa(clave, punto_mapa, modo)
+                    };
+                    if resultado.is_ok() {
+                        area_ref.grab_focus();
+                        area_ref.queue_draw();
+                        notificar();
+                        return true;
+                    }
+                    return false;
+                }
             }
-            insertado
+
+            if let Ok(lista) = valor.get::<gdk::FileList>() {
+                let mut importados = 0usize;
+                for archivo in lista.files() {
+                    if let Some(ruta) = archivo.path() {
+                        let ruta_str = ruta.to_string_lossy().into_owned();
+                        let res_import = {
+                            ctrl.borrow_mut()
+                                .importar_archivo_de_asset(&ruta_str, false)
+                        };
+                        if let Ok(clave) = res_import {
+                            importados += 1;
+                            let _ = {
+                                ctrl.borrow_mut().colocar_asset_en_mapa(
+                                    &clave,
+                                    punto_mapa,
+                                    ModoDeColocacionDeAsset::Automatico,
+                                )
+                            };
+                        }
+                    }
+                }
+                if importados > 0 {
+                    cache.limpiar();
+                    area_ref.grab_focus();
+                    area_ref.queue_draw();
+                    notificar();
+                    return true;
+                }
+            }
+
+            false
         });
     }
     area.add_controller(destino_soltar);
@@ -147,7 +210,9 @@ pub fn crear_lienzo_mapa(
             let zoom = estado.borrow().zoom;
             let punto_mapa = estado.borrow().pantalla_a_mapa(x, y);
             let radio = 18.0 / zoom;
-            ctrl.borrow_mut().seleccionar_en_mapa(punto_mapa, radio);
+            {
+                ctrl.borrow_mut().seleccionar_en_mapa(punto_mapa, radio);
+            }
             area_ref.queue_draw();
             notificar();
         });
@@ -226,7 +291,8 @@ pub fn crear_lienzo_mapa(
                     let dx = ajustado.x - ultimo_x_mapa;
                     let dy = ajustado.y - ultimo_y_mapa;
                     if dx.abs() > 0.01 || dy.abs() > 0.01 {
-                        if ctrl.borrow_mut().mover_elemento_seleccionado(dx, dy) {
+                        let movido = { ctrl.borrow_mut().mover_elemento_seleccionado(dx, dy) };
+                        if movido {
                             est.modo_arrastre = ModoDeArrastre::MoverElemento {
                                 ultimo_x_mapa: ajustado.x,
                                 ultimo_y_mapa: ajustado.y,
@@ -241,10 +307,11 @@ pub fn crear_lienzo_mapa(
                     let ajustado = actual.ajustar_a_cuadricula(paso);
                     let nuevo_ancho = ajustado.x - origen_x;
                     let nuevo_alto = ajustado.y - origen_y;
-                    if ctrl
-                        .borrow_mut()
-                        .redimensionar_elemento_seleccionado(nuevo_ancho, nuevo_alto)
-                    {
+                    let redimensionado = {
+                        ctrl.borrow_mut()
+                            .redimensionar_elemento_seleccionado(nuevo_ancho, nuevo_alto)
+                    };
+                    if redimensionado {
                         area_ref.queue_draw();
                     }
                 }
@@ -262,7 +329,9 @@ pub fn crear_lienzo_mapa(
             );
             estado.borrow_mut().modo_arrastre = ModoDeArrastre::Ninguno;
             if era_edicion {
-                ctrl.borrow_mut().validar_nivel_activo();
+                {
+                    ctrl.borrow_mut().validar_nivel_activo();
+                }
                 notificar();
             }
         });
@@ -292,10 +361,10 @@ fn dibujar_escenario(
     alto: f64,
     controlador: &ControladorDelIde,
     estado: &EstadoDelLienzo,
+    cache: &CacheDeEscenasSvg,
 ) {
     let (exterior, lienzo, cuadricula, borde) = estado.tema.colores_cairo();
 
-    // Fuente JetBrains Mono para todo el dibujo vectorial del lienzo.
     cr.select_font_face(
         "JetBrains Mono",
         cairo::FontSlant::Normal,
@@ -307,22 +376,6 @@ fn dibujar_escenario(
     let _ = cr.fill();
 
     let Some(nivel) = controlador.nivel_activo() else {
-        // Pantalla de bienvenida sobria estilo IntelliJ Empty State.
-        let centro_x = (ancho * 0.5 - 230.0).max(24.0);
-        let centro_y = (alto * 0.42).max(60.0);
-        cr.set_source_rgb(0.235, 1.0, 0.392); // #3cff64 Codely mint
-        cr.set_font_size(18.0);
-        cr.move_to(centro_x, centro_y);
-        let _ = cr.show_text("Escenario Editor  •  Pardalis 3.0");
-
-        cr.set_source_rgb(0.922, 0.859, 0.698); // #ebdbb2 Codely fg
-        cr.set_font_size(13.0);
-        cr.move_to(centro_x, centro_y + 30.0);
-        let _ = cr.show_text("• Pulsa «Abrir» para cargar un proyecto o ejemplo");
-        cr.move_to(centro_x, centro_y + 52.0);
-        let _ = cr.show_text("• Pulsa «Nuevo» para crear un nivel listo para jugar");
-        cr.move_to(centro_x, centro_y + 74.0);
-        let _ = cr.show_text("• Atajos: Ctrl+S guardar | Ctrl+Z deshacer | F5 probar");
         return;
     };
 
@@ -343,6 +396,9 @@ fn dibujar_escenario(
         borde,
     );
 
+    if visibilidad.suelo {
+        dibujar_suelo_svg(cr, controlador, cache);
+    }
     if visibilidad.piso {
         dibujar_piso(cr, mapa, seleccionado);
     }
@@ -350,19 +406,18 @@ fn dibujar_escenario(
         dibujar_zonas_y_salida(cr, mapa, seleccionado);
     }
     if visibilidad.decorado {
-        dibujar_decorado(cr, mapa, seleccionado);
+        dibujar_decorado(cr, controlador, cache, seleccionado);
     }
     if visibilidad.telones {
-        dibujar_telones(cr, mapa, seleccionado);
+        dibujar_telones(cr, controlador, cache, seleccionado);
     }
     if visibilidad.npcs {
-        dibujar_npcs(cr, mapa, seleccionado);
+        dibujar_npcs(cr, controlador, cache, seleccionado);
     }
     if visibilidad.interaccion {
-        dibujar_puntos_e_inicio(cr, mapa, seleccionado);
+        dibujar_puntos_e_inicio(cr, controlador, cache, seleccionado);
     }
 
-    // Agarradera de redimensionamiento en verde menta Codely (#3cff64).
     if let Some(ref_sel) = seleccionado {
         if let Some(rect) = mapa.rectangulo_redimensionable(ref_sel) {
             let esquina = rect.esquina_inferior_derecha();
@@ -378,16 +433,15 @@ fn dibujar_escenario(
 
     let _ = cr.restore();
 
-    // Pastilla flotante discreta en la esquina inferior izquierda (sin tapar la cabecera).
     let y_pill = (alto - 32.0).max(8.0);
     cr.set_source_rgba(exterior.0, exterior.1, exterior.2, 0.88);
-    cr.rectangle(10.0, y_pill, 430.0, 22.0);
+    cr.rectangle(10.0, y_pill, 520.0, 22.0);
     let _ = cr.fill();
-    cr.set_source_rgb(0.659, 0.600, 0.518); // #a89984
+    cr.set_source_rgb(0.659, 0.600, 0.518);
     cr.set_font_size(11.5);
     cr.move_to(18.0, y_pill + 15.0);
     let _ = cr.show_text(&format!(
-        "Mapa {}x{}px | Zoom {:.0}% | Cuadrícula {:.0}px | Arrastra para mover",
+        "Mapa {}×{}px | Zoom {:.0}% | Cuadrícula {:.0}px | Arrastra assets desde el dock",
         mapa.ancho_en_pixeles() as i64,
         mapa.alto_en_pixeles() as i64,
         estado.zoom * 100.0,
@@ -427,8 +481,7 @@ fn dibujar_fondo_y_cuadricula(
     }
     let _ = cr.stroke();
 
-    // Reglas discretas cada 256px en la parte superior del tablero.
-    cr.set_source_rgb(0.478, 0.447, 0.361); // #7a725c
+    cr.set_source_rgb(0.478, 0.447, 0.361);
     cr.set_font_size(12.0);
     let mut rx = 0.0;
     while rx <= ancho {
@@ -443,6 +496,47 @@ fn dibujar_fondo_y_cuadricula(
     let _ = cr.stroke();
 }
 
+fn dibujar_suelo_svg(
+    cr: &cairo::Context,
+    controlador: &ControladorDelIde,
+    cache: &CacheDeEscenasSvg,
+) {
+    let Some(nivel) = controlador.nivel_activo() else {
+        return;
+    };
+    let Some(suelo) = &nivel.mapa.suelo else {
+        return;
+    };
+    if suelo.asset.trim().is_empty() {
+        return;
+    }
+
+    let clave_cache = format!("{}::{}", nivel.id, suelo.asset);
+    let Some(escena) =
+        cache.obtener_o_cargar(&clave_cache, || controlador.leer_svg_de_asset(&suelo.asset, 0))
+    else {
+        return;
+    };
+
+    let _ = cr.save();
+    cr.rectangle(
+        suelo.desplazamiento.x,
+        suelo.desplazamiento.y,
+        escena.ancho,
+        escena.alto,
+    );
+    cr.clip();
+    dibujar_escena_svg_estirada(
+        cr,
+        &escena,
+        suelo.desplazamiento.x,
+        suelo.desplazamiento.y,
+        escena.ancho,
+        escena.alto,
+    );
+    let _ = cr.restore();
+}
+
 fn dibujar_piso(
     cr: &cairo::Context,
     mapa: &MapaDelNivel,
@@ -451,14 +545,13 @@ fn dibujar_piso(
     for area in &mapa.piso {
         let es_sel = seleccionado == Some(ReferenciaDeElemento::Piso(area.id_objeto));
         trazar_forma(cr, &area.forma);
-        // Codely bright_aqua #8ec07c
-        cr.set_source_rgba(0.557, 0.753, 0.486, 0.18);
+        cr.set_source_rgba(0.557, 0.753, 0.486, 0.14);
         let _ = cr.fill_preserve();
         if es_sel {
             cr.set_source_rgb(0.235, 1.0, 0.392);
             cr.set_line_width(4.0);
         } else {
-            cr.set_source_rgba(0.557, 0.753, 0.486, 0.85);
+            cr.set_source_rgba(0.557, 0.753, 0.486, 0.80);
             cr.set_line_width(2.0);
         }
         let _ = cr.stroke();
@@ -477,14 +570,13 @@ fn dibujar_zonas_y_salida(
     for zona in &mapa.zonas {
         let es_sel = seleccionado == Some(ReferenciaDeElemento::Zona(zona.id_objeto));
         trazar_forma(cr, &zona.forma);
-        // Codely blue #458588
-        cr.set_source_rgba(0.271, 0.522, 0.533, 0.24);
+        cr.set_source_rgba(0.271, 0.522, 0.533, 0.22);
         let _ = cr.fill_preserve();
         if es_sel {
             cr.set_source_rgb(0.235, 1.0, 0.392);
             cr.set_line_width(4.0);
         } else {
-            cr.set_source_rgb(0.514, 0.647, 0.596); // #83a598
+            cr.set_source_rgb(0.514, 0.647, 0.596);
             cr.set_line_width(2.0);
         }
         let _ = cr.stroke();
@@ -497,8 +589,7 @@ fn dibujar_zonas_y_salida(
     if let Some(salida) = &mapa.salida {
         let es_sel = seleccionado == Some(ReferenciaDeElemento::Salida(salida.id_objeto));
         trazar_forma(cr, &salida.forma);
-        // Codely purple #a96bc0
-        cr.set_source_rgba(0.663, 0.420, 0.753, 0.28);
+        cr.set_source_rgba(0.663, 0.420, 0.753, 0.26);
         let _ = cr.fill_preserve();
         if es_sel {
             cr.set_source_rgb(0.235, 1.0, 0.392);
@@ -517,25 +608,53 @@ fn dibujar_zonas_y_salida(
 
 fn dibujar_decorado(
     cr: &cairo::Context,
-    mapa: &MapaDelNivel,
+    controlador: &ControladorDelIde,
+    cache: &CacheDeEscenasSvg,
     seleccionado: Option<ReferenciaDeElemento>,
 ) {
-    for obj in &mapa.decorado {
+    let Some(nivel) = controlador.nivel_activo() else {
+        return;
+    };
+    for obj in &nivel.mapa.decorado {
         let es_sel = seleccionado == Some(ReferenciaDeElemento::Decorado(obj.id_objeto));
         let r = obj.rectangulo;
+
+        // Pintar huella en piso.
         cr.rectangle(r.x, r.y, r.ancho, r.alto);
-
         match obj.clase {
-            ClaseDeDecorado::Parado => cr.set_source_rgba(0.984, 0.286, 0.204, 0.30), // #fb4934
-            ClaseDeDecorado::Plano => cr.set_source_rgba(0.996, 0.502, 0.098, 0.26),  // #fe8019
-            ClaseDeDecorado::Colgado => cr.set_source_rgba(0.980, 0.741, 0.184, 0.24), // #fabd2f
+            ClaseDeDecorado::Parado => cr.set_source_rgba(0.984, 0.286, 0.204, 0.22),
+            ClaseDeDecorado::Plano => cr.set_source_rgba(0.996, 0.502, 0.098, 0.20),
+            ClaseDeDecorado::Colgado => cr.set_source_rgba(0.980, 0.741, 0.184, 0.20),
         }
-        let _ = cr.fill_preserve();
+        let _ = cr.fill();
 
+        // Dibujar el SVG del asset encima o dentro de su huella.
+        if !obj.asset.is_empty() {
+            let clave_cache = format!("{}::{}", nivel.id, obj.asset);
+            if let Some(escena) = cache.obtener_o_cargar(&clave_cache, || {
+                controlador.leer_svg_de_asset(&obj.asset, 0)
+            }) {
+                match obj.clase {
+                    ClaseDeDecorado::Plano => {
+                        dibujar_escena_svg_estirada(cr, &escena, r.x, r.y, r.ancho, r.alto);
+                    }
+                    ClaseDeDecorado::Parado | ClaseDeDecorado::Colgado => {
+                        let escala = (r.ancho / escena.ancho).min(1.0).max(0.25);
+                        let alto_dibujo = (escena.alto * escala).min(240.0);
+                        let ancho_dibujo = escena.ancho * (alto_dibujo / escena.alto);
+                        let dx = r.x + (r.ancho - ancho_dibujo) * 0.5;
+                        let dy = (r.y + r.alto - alto_dibujo).max(r.y - 200.0);
+                        dibujar_escena_svg(cr, &escena, dx, dy, ancho_dibujo, alto_dibujo, false);
+                    }
+                }
+            }
+        }
+
+        // Contorno de huella encima para conservar precisión de colisión.
+        cr.rectangle(r.x, r.y, r.ancho, r.alto);
         if obj.clase != ClaseDeDecorado::Parado {
             cr.set_dash(&[8.0, 5.0], 0.0);
         }
-
         if es_sel {
             cr.set_source_rgb(0.235, 1.0, 0.392);
             cr.set_line_width(4.0);
@@ -561,18 +680,45 @@ fn dibujar_decorado(
 
 fn dibujar_telones(
     cr: &cairo::Context,
-    mapa: &MapaDelNivel,
+    controlador: &ControladorDelIde,
+    cache: &CacheDeEscenasSvg,
     seleccionado: Option<ReferenciaDeElemento>,
 ) {
-    for telon in &mapa.telones {
+    let Some(nivel) = controlador.nivel_activo() else {
+        return;
+    };
+    for telon in &nivel.mapa.telones {
         let es_sel = seleccionado == Some(ReferenciaDeElemento::Telon(telon.id_objeto));
+
+        if !telon.asset.is_empty() {
+            let clave_cache = format!("{}::{}", nivel.id, telon.asset);
+            if let Some(escena) = cache.obtener_o_cargar(&clave_cache, || {
+                controlador.leer_svg_de_asset(&telon.asset, 0)
+            }) {
+                let min_x = telon.inicio.x.min(telon.fin.x);
+                let ancho = (telon.fin.x - telon.inicio.x).abs().max(40.0);
+                let alto_prev = (telon.alto_en_pixeles * 0.28).clamp(40.0, 140.0);
+                let _ = cr.save();
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.55);
+                dibujar_escena_svg_estirada(
+                    cr,
+                    &escena,
+                    min_x,
+                    telon.inicio.y - alto_prev,
+                    ancho,
+                    alto_prev,
+                );
+                let _ = cr.restore();
+            }
+        }
+
         cr.move_to(telon.inicio.x, telon.inicio.y);
         cr.line_to(telon.fin.x, telon.fin.y);
         if es_sel {
             cr.set_source_rgb(0.235, 1.0, 0.392);
             cr.set_line_width(8.0);
         } else {
-            cr.set_source_rgb(0.514, 0.647, 0.596); // #83a598
+            cr.set_source_rgb(0.514, 0.647, 0.596);
             cr.set_line_width(6.0);
         }
         let _ = cr.stroke();
@@ -590,14 +736,50 @@ fn dibujar_telones(
 
 fn dibujar_npcs(
     cr: &cairo::Context,
-    mapa: &MapaDelNivel,
+    controlador: &ControladorDelIde,
+    cache: &CacheDeEscenasSvg,
     seleccionado: Option<ReferenciaDeElemento>,
 ) {
-    for npc in &mapa.npcs {
+    let Some(nivel) = controlador.nivel_activo() else {
+        return;
+    };
+    for npc in &nivel.mapa.npcs {
         let es_sel = seleccionado == Some(ReferenciaDeElemento::Npc(npc.id_objeto));
         let p = npc.posicion;
-        cr.arc(p.x, p.y, 15.0, 0.0, std::f64::consts::TAU);
-        cr.set_source_rgb(0.980, 0.741, 0.184); // #fabd2f
+
+        let sprite_clave = npc.anima.as_deref().or_else(|| {
+            nivel
+                .contenido
+                .meta
+                .personajes
+                .get(&npc.id_personaje)
+                .map(|pers| pers.sprite.as_str())
+        });
+
+        let mut dibujo_svg = false;
+        if let Some(clave) = sprite_clave {
+            if !clave.is_empty() {
+                let clave_cache = format!("{}::{}", nivel.id, clave);
+                if let Some(escena) = cache.obtener_o_cargar(&clave_cache, || {
+                    controlador.leer_svg_de_asset(clave, 0)
+                }) {
+                    let (w, h) = tamano_sprite_en_mapa(&nivel.assets_combinados, clave);
+                    dibujar_escena_svg(
+                        cr,
+                        &escena,
+                        p.x - w * 0.5,
+                        p.y - h,
+                        w,
+                        h,
+                        npc.mira == DireccionDeMirada::Izquierda,
+                    );
+                    dibujo_svg = true;
+                }
+            }
+        }
+
+        cr.arc(p.x, p.y, if dibujo_svg { 9.0 } else { 15.0 }, 0.0, std::f64::consts::TAU);
+        cr.set_source_rgb(0.980, 0.741, 0.184);
         let _ = cr.fill_preserve();
         if es_sel {
             cr.set_source_rgb(0.235, 1.0, 0.392);
@@ -623,10 +805,14 @@ fn dibujar_npcs(
 
 fn dibujar_puntos_e_inicio(
     cr: &cairo::Context,
-    mapa: &MapaDelNivel,
+    controlador: &ControladorDelIde,
+    cache: &CacheDeEscenasSvg,
     seleccionado: Option<ReferenciaDeElemento>,
 ) {
-    for punto in &mapa.puntos {
+    let Some(nivel) = controlador.nivel_activo() else {
+        return;
+    };
+    for punto in &nivel.mapa.puntos {
         let es_sel = seleccionado == Some(ReferenciaDeElemento::Punto(punto.id_objeto));
         let p = punto.posicion;
         cr.move_to(p.x, p.y - 11.0);
@@ -634,7 +820,7 @@ fn dibujar_puntos_e_inicio(
         cr.line_to(p.x, p.y + 11.0);
         cr.line_to(p.x - 11.0, p.y);
         cr.close_path();
-        cr.set_source_rgb(0.922, 0.392, 0.725); // #eb64b9
+        cr.set_source_rgb(0.922, 0.392, 0.725);
         let _ = cr.fill_preserve();
         if es_sel {
             cr.set_source_rgb(0.235, 1.0, 0.392);
@@ -647,11 +833,43 @@ fn dibujar_puntos_e_inicio(
         dibujar_etiqueta(cr, p.x + 16.0, p.y + 4.0, &punto.nombre);
     }
 
-    if let Some(inicio) = &mapa.inicio_jugador {
+    if let Some(inicio) = &nivel.mapa.inicio_jugador {
         let es_sel = seleccionado == Some(ReferenciaDeElemento::InicioJugador(inicio.id_objeto));
         let p = inicio.posicion;
-        cr.arc(p.x, p.y, 17.0, 0.0, std::f64::consts::TAU);
-        cr.set_source_rgb(0.235, 1.0, 0.392); // #3cff64
+
+        let sprite_jugador = inicio.anima.as_deref().or_else(|| {
+            nivel
+                .contenido
+                .jugador
+                .as_ref()
+                .and_then(|j| nivel.contenido.meta.personajes.get(&j.personaje))
+                .map(|pers| pers.sprite.as_str())
+        });
+
+        let mut dibujo_svg = false;
+        if let Some(clave) = sprite_jugador {
+            if !clave.is_empty() {
+                let clave_cache = format!("{}::{}", nivel.id, clave);
+                if let Some(escena) = cache.obtener_o_cargar(&clave_cache, || {
+                    controlador.leer_svg_de_asset(clave, 0)
+                }) {
+                    let (w, h) = tamano_sprite_en_mapa(&nivel.assets_combinados, clave);
+                    dibujar_escena_svg(
+                        cr,
+                        &escena,
+                        p.x - w * 0.5,
+                        p.y - h,
+                        w,
+                        h,
+                        inicio.mira == DireccionDeMirada::Izquierda,
+                    );
+                    dibujo_svg = true;
+                }
+            }
+        }
+
+        cr.arc(p.x, p.y, if dibujo_svg { 10.0 } else { 17.0 }, 0.0, std::f64::consts::TAU);
+        cr.set_source_rgb(0.235, 1.0, 0.392);
         let _ = cr.fill_preserve();
         if es_sel {
             cr.set_source_rgb(0.922, 0.859, 0.698);
@@ -666,6 +884,19 @@ fn dibujar_puntos_e_inicio(
             DireccionDeMirada::Izquierda => "←",
         };
         dibujar_etiqueta(cr, p.x + 22.0, p.y + 5.0, &format!("inicioJugador {flecha}"));
+    }
+}
+
+fn tamano_sprite_en_mapa(
+    assets: &crate::dominio::assets::ManifiestoDeAssets,
+    clave: &str,
+) -> (f64, f64) {
+    match assets.entradas.get(clave) {
+        Some(EntradaDeAsset::Imagen { ancho, alto, .. })
+        | Some(EntradaDeAsset::Animacion { ancho, alto, .. }) => {
+            (ancho.clamp(48.0, 220.0), alto.clamp(60.0, 260.0))
+        }
+        _ => (90.0, 140.0),
     }
 }
 
@@ -691,7 +922,7 @@ fn dibujar_etiqueta(cr: &cairo::Context, x: f64, y: f64, texto: &str) {
     cr.set_source_rgba(0.055, 0.059, 0.067, 0.90);
     cr.move_to(x + 1.0, y + 1.0);
     let _ = cr.show_text(texto);
-    cr.set_source_rgb(0.922, 0.859, 0.698); // #ebdbb2 Codely fg
+    cr.set_source_rgb(0.922, 0.859, 0.698);
     cr.move_to(x, y);
     let _ = cr.show_text(texto);
 }

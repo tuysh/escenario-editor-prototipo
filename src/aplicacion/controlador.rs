@@ -32,6 +32,7 @@ use crate::dominio::minijuego::{
 use crate::dominio::proyecto::{
     unir_ruta_relativa, ConfiguracionDelProyecto, DescripcionDeNivel, NivelAbierto, Proyecto,
 };
+use crate::dominio::recientes::{ListaDeRecientes, ProyectoReciente};
 use crate::dominio::validacion::{
     validar_nivel_completo, ProblemaDeValidacion, ResultadoDeValidacion,
 };
@@ -42,7 +43,7 @@ use crate::puertos::{
 
 const LIMITE_DE_HISTORIAL_DEL_MAPA: usize = 40;
 const LIMITE_DE_MENSAJES_EN_CONSOLA: usize = 200;
-const ARCHIVO_DE_PROYECTO: &str = "proyecto.escenario.json";
+pub(super) const ARCHIVO_DE_PROYECTO: &str = "proyecto.escenario.json";
 
 /// Dependencias inyectadas en el controlador desde la raíz de composición.
 pub struct DependenciasDelIde {
@@ -56,22 +57,24 @@ pub struct DependenciasDelIde {
 
 /// Estado y operaciones del IDE, desacoplados de cualquier librería de ventanas.
 pub struct ControladorDelIde {
-    archivos: Box<dyn RepositorioDeArchivos>,
-    formato: Box<dyn FormatoDeArchivos>,
-    servidor: Box<dyn ServidorDePrueba>,
-    comandos: Box<dyn EjecutorDeComandos>,
-    navegador: Box<dyn LanzadorDeNavegador>,
-    memoria: Box<dyn MonitorDeMemoria>,
+    pub(super) archivos: Box<dyn RepositorioDeArchivos>,
+    pub(super) formato: Box<dyn FormatoDeArchivos>,
+    pub(super) servidor: Box<dyn ServidorDePrueba>,
+    pub(super) comandos: Box<dyn EjecutorDeComandos>,
+    pub(super) navegador: Box<dyn LanzadorDeNavegador>,
+    pub(super) memoria: Box<dyn MonitorDeMemoria>,
 
-    proyecto: Option<Proyecto>,
-    nivel_activo: Option<String>,
-    elemento_seleccionado: Option<ReferenciaDeElemento>,
-    minijuego_activo: Option<String>,
-    visibilidad_capas: VisibilidadDeCapas,
-    paso_cuadricula_en_pixeles: f64,
-    historial_mapa: HistorialDeCambios<MapaDelNivel>,
-    ultima_validacion: ResultadoDeValidacion,
-    consola: Vec<String>,
+    pub(super) proyecto: Option<Proyecto>,
+    pub(super) nivel_activo: Option<String>,
+    pub(super) elemento_seleccionado: Option<ReferenciaDeElemento>,
+    pub(super) minijuego_activo: Option<String>,
+    pub(super) visibilidad_capas: VisibilidadDeCapas,
+    pub(super) paso_cuadricula_en_pixeles: f64,
+    pub(super) historial_mapa: HistorialDeCambios<MapaDelNivel>,
+    pub(super) ultima_validacion: ResultadoDeValidacion,
+    pub(super) consola: Vec<String>,
+    pub(super) recientes: ListaDeRecientes,
+    pub(super) ruta_archivo_recientes: Option<String>,
 }
 
 impl ControladorDelIde {
@@ -92,6 +95,8 @@ impl ControladorDelIde {
             historial_mapa: HistorialDeCambios::nuevo(LIMITE_DE_HISTORIAL_DEL_MAPA),
             ultima_validacion: ResultadoDeValidacion::default(),
             consola: Vec::new(),
+            recientes: ListaDeRecientes::default(),
+            ruta_archivo_recientes: None,
         }
     }
 
@@ -168,6 +173,90 @@ impl ControladorDelIde {
 
     pub fn puede_rehacer_mapa(&self) -> bool {
         self.historial_mapa.puede_rehacer()
+    }
+
+    /// Configura la ruta donde se guardan los proyectos recientes y los carga si el archivo existe.
+    pub fn configurar_archivo_recientes(&mut self, ruta: impl Into<String>) {
+        let ruta_str = ruta.into();
+        self.ruta_archivo_recientes = Some(ruta_str.clone());
+        if !self.archivos.existe(&ruta_str) {
+            return;
+        }
+        match self.archivos.leer_texto(&ruta_str) {
+            Ok(texto) => match self.formato.leer_recientes(&texto) {
+                Ok(lista) => self.recientes = ListaDeRecientes::desde_lista(lista),
+                Err(err) => self.registrar_mensaje(format!(
+                    "Aviso: se ignoró el historial de recientes por formato inválido ({err})."
+                )),
+            },
+            Err(err) => self.registrar_mensaje(format!(
+                "Aviso: no se pudo leer la lista de recientes ({err})."
+            )),
+        }
+    }
+
+    pub fn proyectos_recientes(&self) -> &[ProyectoReciente] {
+        self.recientes.proyectos()
+    }
+
+    pub fn filtrar_proyectos_recientes(&self, consulta: &str) -> Vec<ProyectoReciente> {
+        self.recientes.filtrar(consulta)
+    }
+
+    pub fn quitar_proyecto_reciente(&mut self, ruta: &str) {
+        if self.recientes.quitar(ruta) {
+            self.guardar_recientes();
+        }
+    }
+
+    pub fn limpiar_proyectos_recientes(&mut self) {
+        self.recientes.limpiar();
+        self.guardar_recientes();
+    }
+
+    pub fn ruta_proyecto_existe(&self, ruta: &str) -> bool {
+        self.archivos.existe(ruta)
+    }
+
+    /// Cierra el proyecto actual y libera estado en memoria (deteniendo el servidor si corría).
+    pub fn cerrar_proyecto(&mut self) {
+        let _ = self.servidor.detener();
+        self.proyecto = None;
+        self.nivel_activo = None;
+        self.elemento_seleccionado = None;
+        self.minijuego_activo = None;
+        self.historial_mapa.limpiar();
+        self.ultima_validacion = ResultadoDeValidacion::default();
+    }
+
+    pub(super) fn registrar_proyecto_actual_en_recientes(&mut self) {
+        let Some(proyecto) = &self.proyecto else {
+            return;
+        };
+        let titulo = proyecto.configuracion.titulo.clone();
+        let raiz = proyecto.raiz.clone();
+        let ultimo_nivel = self.nivel_activo.clone();
+        self.recientes
+            .registrar(&titulo, &raiz, ultimo_nivel.as_deref());
+        self.guardar_recientes();
+    }
+
+    fn guardar_recientes(&mut self) {
+        let Some(ruta) = self.ruta_archivo_recientes.clone() else {
+            return;
+        };
+        match self.formato.escribir_recientes(self.recientes.proyectos()) {
+            Ok(texto) => {
+                if let Err(err) = self.archivos.escribir_texto(&ruta, &texto) {
+                    self.registrar_mensaje(format!(
+                        "Aviso: no se pudo guardar la lista de recientes ({err})."
+                    ));
+                }
+            }
+            Err(err) => self.registrar_mensaje(format!(
+                "Aviso: no se pudo serializar la lista de recientes ({err})."
+            )),
+        }
     }
 
     /// Crea un proyecto inicial completo listo para arrastrar piezas, probar y empaquetar.
@@ -279,6 +368,7 @@ impl ControladorDelIde {
         self.elemento_seleccionado = None;
         self.historial_mapa.limpiar();
         self.validar_nivel_activo();
+        self.registrar_proyecto_actual_en_recientes();
         self.registrar_mensaje(format!("Proyecto \"{titulo}\" creado en {raiz}"));
         Ok(())
     }
@@ -335,6 +425,7 @@ impl ControladorDelIde {
         self.elemento_seleccionado = None;
         self.historial_mapa.limpiar();
         self.validar_nivel_activo();
+        self.registrar_proyecto_actual_en_recientes();
         self.registrar_mensaje(format!("Proyecto \"{titulo}\" abierto desde {raiz}"));
         Ok(())
     }
@@ -1070,7 +1161,7 @@ impl ControladorDelIde {
         })
     }
 
-    fn generar_y_guardar_manifiesto(
+    pub(super) fn generar_y_guardar_manifiesto(
         &self,
         raiz: &str,
         carpeta_relativa: &str,
@@ -1110,7 +1201,7 @@ impl ControladorDelIde {
     }
 }
 
-fn unir_raiz(raiz: &str, relativa: &str) -> String {
+pub(super) fn unir_raiz(raiz: &str, relativa: &str) -> String {
     let r = raiz.trim_end_matches('/');
     let rel = relativa.trim_start_matches("./").trim_start_matches('/');
     if r.is_empty() || r == "." {
@@ -1122,7 +1213,7 @@ fn unir_raiz(raiz: &str, relativa: &str) -> String {
     }
 }
 
-fn normalizar_id(texto: &str) -> String {
+pub(super) fn normalizar_id(texto: &str) -> String {
     let mut salida = String::new();
     for c in texto.chars() {
         if c.is_ascii_alphanumeric() || c == '_' {

@@ -15,6 +15,7 @@ use crate::dominio::assets::{ConfiguracionDeAssets, EntradaDeAsset, ManifiestoDe
 use crate::dominio::contenido::ContenidoDelNivel;
 use crate::dominio::mapa::MapaDelNivel;
 use crate::dominio::proyecto::{ConfiguracionDelProyecto, DescripcionDeNivel};
+use crate::dominio::recientes::ProyectoReciente;
 use crate::puertos::FormatoDeArchivos;
 
 /// Implementación real del puerto de formatos usando `serde_json`.
@@ -45,12 +46,20 @@ fn assets_por_defecto() -> Vec<String> {
     vec![".".to_string()]
 }
 
-#[derive(Deserialize, Default)]
+#[derive(Serialize, Deserialize, Default)]
 struct AssetsConfigDto {
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     fps: BTreeMap<String, f64>,
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     secuencia: BTreeMap<String, Vec<usize>>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct RecienteDto {
+    titulo: String,
+    ruta: String,
+    #[serde(rename = "ultimoNivel", skip_serializing_if = "Option::is_none")]
+    ultimo_nivel: Option<String>,
 }
 
 impl FormatoDeArchivos for FormatoJsonDeEscenario {
@@ -245,5 +254,43 @@ impl FormatoDeArchivos for FormatoJsonDeEscenario {
             fps: dto.fps,
             secuencia: dto.secuencia,
         })
+    }
+
+    fn escribir_configuracion_de_assets(
+        &self,
+        config: &ConfiguracionDeAssets,
+    ) -> Result<String, String> {
+        let dto = AssetsConfigDto {
+            fps: config.fps.clone(),
+            secuencia: config.secuencia.clone(),
+        };
+        serde_json::to_string_pretty(&dto)
+            .map_err(|e| format!("no se pudo escribir assets.config.json: {e}"))
+    }
+
+    fn leer_recientes(&self, texto: &str) -> Result<Vec<ProyectoReciente>, String> {
+        let lista: Vec<RecienteDto> =
+            serde_json::from_str(texto).map_err(|e| format!("recientes.json inválido: {e}"))?;
+        Ok(lista
+            .into_iter()
+            .map(|item| ProyectoReciente {
+                titulo: item.titulo,
+                ruta: item.ruta,
+                ultimo_nivel: item.ultimo_nivel,
+            })
+            .collect())
+    }
+
+    fn escribir_recientes(&self, recientes: &[ProyectoReciente]) -> Result<String, String> {
+        let lista: Vec<RecienteDto> = recientes
+            .iter()
+            .map(|item| RecienteDto {
+                titulo: item.titulo.clone(),
+                ruta: item.ruta.clone(),
+                ultimo_nivel: item.ultimo_nivel.clone(),
+            })
+            .collect();
+        serde_json::to_string_pretty(&lista)
+            .map_err(|e| format!("no se pudo escribir recientes.json: {e}"))
     }
 }

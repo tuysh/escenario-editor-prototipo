@@ -7,10 +7,14 @@ use escenario_editor::adaptadores::memoria::{
 };
 use escenario_editor::aplicacion::controlador::{ControladorDelIde, DependenciasDelIde};
 use escenario_editor::aplicacion::empaquetar::OpcionesDeEmpaquetado;
+use escenario_editor::dominio::assets::{EntradaDeAsset, PlantillaSvgVisual};
 use escenario_editor::dominio::contenido::{Idioma, PlanoDeCamara};
 use escenario_editor::dominio::geometria::Punto2D;
-use escenario_editor::dominio::mapa::PiezaDePaleta;
+use escenario_editor::dominio::mapa::{
+    ModoDeColocacionDeAsset, PiezaDePaleta, ReferenciaDeElemento,
+};
 use escenario_editor::dominio::minijuego::PlantillaDeMinijuego;
+use escenario_editor::puertos::RepositorioDeArchivos;
 
 fn crear_ide_en_memoria() -> ControladorDelIde {
     ControladorDelIde::nuevo(DependenciasDelIde {
@@ -167,4 +171,137 @@ fn crear_segundo_nivel_y_cambiar_entre_niveles_actualiza_estado() {
 
     ide.seleccionar_nivel("casa").unwrap();
     assert_eq!(ide.id_nivel_activo(), Some("casa"));
+}
+
+#[test]
+fn historial_de_proyectos_recientes_registra_filtra_y_quita_entradas() {
+    let mut ide = crear_ide_en_memoria();
+    ide.configurar_archivo_recientes("/config/recientes.json");
+
+    ide.crear_proyecto_nuevo("/aventuras/mercado", "Mercado Mágico", "mercado", None)
+        .expect("debe crear primer proyecto");
+    ide.crear_proyecto_nuevo("/aventuras/bosque", "Bosque Parlante", "bosque", None)
+        .expect("debe crear segundo proyecto");
+
+    assert_eq!(ide.proyectos_recientes().len(), 2);
+    assert_eq!(ide.proyectos_recientes()[0].ruta, "/aventuras/bosque");
+    assert_eq!(ide.filtrar_proyectos_recientes("mercado").len(), 1);
+
+    ide.abrir_proyecto("/aventuras/mercado")
+        .expect("debe reabrir el primer proyecto");
+    assert_eq!(ide.proyectos_recientes().len(), 2);
+    assert_eq!(ide.proyectos_recientes()[0].ruta, "/aventuras/mercado");
+
+    ide.quitar_proyecto_reciente("/aventuras/bosque");
+    assert_eq!(ide.proyectos_recientes().len(), 1);
+    assert_eq!(ide.proyectos_recientes()[0].ruta, "/aventuras/mercado");
+}
+
+#[test]
+fn flujo_godot_de_assets_crear_importar_animar_colocar_asignar_regenerar_y_eliminar() {
+    let archivos = ArchivosEnMemoria::nuevo();
+    let svg_ave = "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 80 80\"><circle cx=\"40\" cy=\"40\" r=\"30\" fill=\"#fabd2f\"/></svg>";
+    archivos
+        .escribir_texto("/externos/ave_1.svg", svg_ave)
+        .unwrap();
+    archivos
+        .escribir_texto("/externos/ave_2.svg", svg_ave)
+        .unwrap();
+
+    let mut ide = ControladorDelIde::nuevo(DependenciasDelIde {
+        archivos: Box::new(archivos),
+        formato: Box::new(FormatoJsonDeEscenario),
+        servidor: Box::new(ServidorEnMemoria::default()),
+        comandos: Box::new(EjecutorEnMemoria::default()),
+        navegador: Box::new(NavegadorEnMemoria::default()),
+        memoria: Box::new(MonitorDeMemoriaFijo { ram_kb: 24_576 }),
+    });
+
+    ide.crear_proyecto_nuevo("/juego", "Juego Visual", "plaza", None)
+        .expect("debe crear proyecto");
+
+    let clave_puesto = ide
+        .crear_asset_svg_rapido(
+            "Puesto Flores",
+            PlantillaSvgVisual::ObjetoParado,
+            "#b8bb26",
+            false,
+        )
+        .expect("debe crear SVG rápido");
+    assert_eq!(clave_puesto, "puesto_flores");
+
+    let referencia = ide
+        .colocar_asset_en_mapa(
+            "puesto_flores",
+            Punto2D::nuevo(420.0, 340.0),
+            ModoDeColocacionDeAsset::Automatico,
+        )
+        .expect("debe colocar asset en mapa")
+        .expect("debe devolver referencia del elemento");
+    assert!(ide.leer_svg_de_asset("puesto_flores", 0).is_some());
+    assert!(!ide.ultima_validacion().tiene_errores());
+
+    ide.importar_archivo_de_asset("/externos/ave_1.svg", true)
+        .expect("debe importar primer cuadro");
+    ide.importar_archivo_de_asset("/externos/ave_2.svg", true)
+        .expect("debe importar segundo cuadro");
+
+    let entrada_ave = ide
+        .nivel_activo()
+        .unwrap()
+        .assets_combinados
+        .entradas
+        .get("ave")
+        .expect("debe existir animación ave");
+    assert!(matches!(entrada_ave, EntradaDeAsset::Animacion { .. }));
+
+    ide.actualizar_fps_de_animacion("ave", 12.0)
+        .expect("debe actualizar FPS");
+
+    // Regenerar varias veces seguidas debe ser estable y conservar FPS.
+    for _ in 0..3 {
+        let res = ide
+            .regenerar_assets_nivel_activo()
+            .expect("regeneración repetida no debe fallar");
+        assert!(res.errores.is_empty());
+    }
+    match ide
+        .nivel_activo()
+        .unwrap()
+        .assets_combinados
+        .entradas
+        .get("ave")
+        .unwrap()
+    {
+        EntradaDeAsset::Animacion { fps, .. } => assert_eq!(*fps, 12.0),
+        otra => panic!("se esperaba Animacion para 'ave', se obtuvo: {otra:?}"),
+    }
+
+    ide.asignar_asset_a_seleccion("ave")
+        .expect("debe reasignar asset al elemento seleccionado");
+    let ReferenciaDeElemento::Decorado(id_dec) = referencia else {
+        panic!("se esperaba un Decorado seleccionado, se obtuvo: {referencia:?}");
+    };
+    let dec = ide
+        .nivel_activo()
+        .unwrap()
+        .mapa
+        .decorado
+        .iter()
+        .find(|d| d.id_objeto == id_dec)
+        .expect("debe existir el decorado");
+    assert_eq!(dec.asset, "ave");
+
+    let extra = ide
+        .crear_asset_svg_rapido("Farol Extra", PlantillaSvgVisual::ObjetoParado, "#fe8019", false)
+        .expect("debe crear SVG extra");
+    ide.eliminar_asset_del_nivel(&extra)
+        .expect("debe eliminar asset del nivel");
+    assert!(
+        !ide.nivel_activo()
+            .unwrap()
+            .assets_combinados
+            .entradas
+            .contains_key(&extra)
+    );
 }

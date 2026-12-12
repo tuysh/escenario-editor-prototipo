@@ -5,10 +5,13 @@ configurar, probar y empaquetar niveles y minijuegos de [`escenario-engine`](htt
 
 ## Qué incluye este prototipo
 
-- **Editor visual de mapas (arrastrar y soltar):**
-  - Paleta arrastrable de piezas (`parado`, `plano`, `colgado`, `npc`, `inicioJugador`, `punto`, `zona`, `salida`, `telon`, `piso`).
-  - Lienzo 2D vectorial en Cairo con zoom, paneo, ajuste a cuadrícula, arrastre para mover, agarradera para redimensionar y deshacer/rehacer acotado.
-  - Inspector de propiedades dinámico y control de visibilidad por capa.
+- **Ventana de Bienvenida y Proyectos Recientes:**
+  - Al iniciar sin proyecto (o desde **⌂ Proyectos**) ofrece buscador de proyectos recientes, verificación de ruta disponible en disco y creación guiada de nuevos proyectos.
+  - **Selectores nativos de carpeta (`FileDialog`):** elige visualmente la carpeta de destino al crear un proyecto, la ruta opcional del motor local y la carpeta de salida al empaquetar.
+- **Editor visual de mapas (arrastrar y soltar) con SVG en vivo:**
+  - Paleta arrastrable de piezas (`parado`, `plano`, `colgado`, `npc`, `inicioJugador`, `punto`, `zona`, `salida`, `telon`, `piso`) y dock lateral de **Assets estilo Godot**.
+  - Lienzo 2D vectorial en Cairo que renderiza los `.svg` reales sobre el mapa con zoom, paneo, ajuste a cuadrícula, arrastrar y soltar desde el sistema operativo y deshacer/rehacer acotado.
+  - Inspector de propiedades dinámico con miniatura SVG en vivo y selector visual desplegable de claves de `assets.json`.
 - **Editor de contenido y configuración (`contenido.json`):**
   - Formularios rápidos para metadatos, jugador, acompañante, fondo, personajes y planos de cámara.
   - Editor JSON completo sincronizado y validado en tiempo real.
@@ -18,8 +21,8 @@ configurar, probar y empaquetar niveles y minijuegos de [`escenario-engine`](htt
 - **Probar el juego en vivo y depuración:**
   - Servidor HTTP/1.1 ultraliviano en Rust puro (`std::net::TcpListener`, sin Tokio ni Chromium embebido).
   - Botones **▶ Probar** y **🐞 Depurar** (`?nivel=...&depurar` para encuadrar planos con la cámara libre `C`).
-- **Assets y empaquetado para publicar:**
-  - Generador nativo en Rust de `assets.json` (lee medidas SVG, agrupa animaciones numeradas, aplica `assets.config.json` y rechaza `.png`/`.webp`).
+- **Estudio visual de assets y empaquetado para publicar:**
+  - Cuadrícula de miniaturas SVG con filtros por categoría, buscador, importación múltiple o por arrastre desde el escritorio, creación rápida de SVGs por plantilla, ajuste de FPS con vista previa animada y regeneración de `assets.json` (rechaza `.png`/`.webp`).
   - Validador completo de niveles sin navegador.
   - Empaquetador de publicación web (`index.html`, `juego.ts`, `package.json`, `servidor.ts`, niveles, assets y bundle estático opcional con Bun).
 

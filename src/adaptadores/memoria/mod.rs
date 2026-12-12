@@ -56,6 +56,11 @@ impl RepositorioDeArchivos for ArchivosEnMemoria {
         Ok(())
     }
 
+    fn eliminar_archivo(&self, ruta: &str) -> Result<(), String> {
+        self.archivos.borrow_mut().remove(&normalizar_ruta(ruta));
+        Ok(())
+    }
+
     fn existe(&self, ruta: &str) -> bool {
         let clave = normalizar_ruta(ruta);
         let mapa = self.archivos.borrow();

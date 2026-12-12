@@ -13,20 +13,22 @@ use escenario_editor::adaptadores::archivos::ArchivosDelDisco;
 use escenario_editor::adaptadores::formato::FormatoJsonDeEscenario;
 use escenario_editor::adaptadores::servidor_web::ServidorWebLigero;
 use escenario_editor::adaptadores::sistema::{
-    EjecutorDelSistema, MonitorDeMemoriaDelSistema, NavegadorDelSistema,
+    ruta_archivo_recientes, EjecutorDelSistema, MonitorDeMemoriaDelSistema, NavegadorDelSistema,
 };
 use escenario_editor::aplicacion::controlador::{ControladorDelIde, DependenciasDelIde};
 use escenario_editor::aplicacion::empaquetar::OpcionesDeEmpaquetado;
 
 fn construir_controlador_real() -> ControladorDelIde {
-    ControladorDelIde::nuevo(DependenciasDelIde {
+    let mut ctrl = ControladorDelIde::nuevo(DependenciasDelIde {
         archivos: Box::new(ArchivosDelDisco),
         formato: Box::new(FormatoJsonDeEscenario),
         servidor: Box::new(ServidorWebLigero::nuevo()),
         comandos: Box::new(EjecutorDelSistema),
         navegador: Box::new(NavegadorDelSistema),
         memoria: Box::new(MonitorDeMemoriaDelSistema),
-    })
+    });
+    ctrl.configurar_archivo_recientes(ruta_archivo_recientes());
+    ctrl
 }
 
 fn main() -> ExitCode {

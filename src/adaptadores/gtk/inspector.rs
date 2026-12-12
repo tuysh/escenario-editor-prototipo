@@ -1,7 +1,7 @@
 //! Panel derecho del Inspector de Propiedades para el elemento seleccionado del mapa.
 //!
-//! Se reconstruye solo cuando cambia la selección o se recarga el nivel, manteniendo baja
-//! la cantidad de widgets GTK en memoria.
+//! Incluye vista previa vectorial SVG en vivo y selector desplegable visual de claves de
+//! `assets.json` para elegir sprites o imágenes sin escribirlos a mano.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -9,6 +9,7 @@ use std::rc::Rc;
 use gtk4::prelude::*;
 use gtk4::{Box as GtkBox, Button, DropDown, Entry, Label, Orientation, SpinButton, StringList};
 
+use crate::adaptadores::gtk::svg_cairo::crear_miniatura_asset;
 use crate::aplicacion::controlador::ControladorDelIde;
 use crate::dominio::mapa::{
     ClaseDeDecorado, DireccionDeMirada, FormaDeArea, ReferenciaDeElemento,
@@ -22,11 +23,11 @@ pub fn refrescar_inspector(
 ) {
     limpiar_hijos(contenedor);
 
-    let (referencia, mapa_clon, claves_assets) = {
+    let (referencia, mapa_clon, assets_visuales, svg_activo, entrada_activa) = {
         let ctrl = controlador.borrow();
         let Some(ref_sel) = ctrl.elemento_seleccionado() else {
             let ayuda = Label::new(Some(
-                "Selecciona un elemento en mapa.tmj o arrastra una pieza desde Paleta para inspeccionar y editar sus propiedades.",
+                "Selecciona un elemento en mapa.tmj o arrastra un asset/pieza desde el panel izquierdo para inspeccionar sus propiedades.",
             ));
             ayuda.add_css_class("texto-migas");
             ayuda.set_wrap(true);
@@ -37,9 +38,80 @@ pub fn refrescar_inspector(
         let Some(nivel) = ctrl.nivel_activo() else {
             return;
         };
-        let claves: Vec<String> = nivel.assets_combinados.entradas.keys().cloned().collect();
-        (ref_sel, nivel.mapa.clone(), claves)
+        let claves: Vec<String> = nivel
+            .assets_combinados
+            .entradas
+            .iter()
+            .filter(|(_, e)| e.es_visual())
+            .map(|(k, _)| k.clone())
+            .collect();
+
+        let clave_actual = match ref_sel {
+            ReferenciaDeElemento::Decorado(id) => nivel
+                .mapa
+                .decorado
+                .iter()
+                .find(|o| o.id_objeto == id)
+                .map(|o| o.asset.clone()),
+            ReferenciaDeElemento::Telon(id) => nivel
+                .mapa
+                .telones
+                .iter()
+                .find(|t| t.id_objeto == id)
+                .map(|t| t.asset.clone()),
+            ReferenciaDeElemento::Npc(id) => nivel
+                .mapa
+                .npcs
+                .iter()
+                .find(|n| n.id_objeto == id)
+                .and_then(|n| {
+                    n.anima.clone().or_else(|| {
+                        nivel
+                            .contenido
+                            .meta
+                            .personajes
+                            .get(&n.id_personaje)
+                            .map(|p| p.sprite.clone())
+                    })
+                }),
+            ReferenciaDeElemento::InicioJugador(_) => nivel
+                .mapa
+                .inicio_jugador
+                .as_ref()
+                .and_then(|i| {
+                    i.anima.clone().or_else(|| {
+                        nivel
+                            .contenido
+                            .jugador
+                            .as_ref()
+                            .and_then(|j| nivel.contenido.meta.personajes.get(&j.personaje))
+                            .map(|p| p.sprite.clone())
+                    })
+                }),
+            _ => None,
+        };
+
+        let entrada = clave_actual
+            .as_deref()
+            .and_then(|k| nivel.assets_combinados.entradas.get(k))
+            .cloned();
+        let svg = clave_actual
+            .as_deref()
+            .and_then(|k| ctrl.leer_svg_de_asset(k, 0));
+
+        (ref_sel, nivel.mapa.clone(), claves, svg, entrada)
     };
+
+    if let Some(entrada) = entrada_activa {
+        let fila_preview = GtkBox::new(Orientation::Horizontal, 8);
+        let mini = crear_miniatura_asset(entrada, svg_activo, 64);
+        let lbl_prev = Label::new(Some("Vista previa del asset actual"));
+        lbl_prev.add_css_class("texto-migas");
+        lbl_prev.set_wrap(true);
+        fila_preview.append(&mini);
+        fila_preview.append(&lbl_prev);
+        contenedor.append(&fila_preview);
+    }
 
     match referencia {
         ReferenciaDeElemento::Decorado(id) => {
@@ -55,16 +127,12 @@ pub fn refrescar_inspector(
                         ClaseDeDecorado::Colgado => 2,
                     },
                 );
-                let entry_asset = fila_texto(contenedor, "Asset (clave)", &obj.asset);
-                if !claves_assets.is_empty() {
-                    let pista = Label::new(Some(&format!(
-                        "Assets disponibles: {}",
-                        claves_assets.iter().take(6).cloned().collect::<Vec<_>>().join(", ")
-                    )));
-                    pista.set_wrap(true);
-                    pista.set_halign(gtk4::Align::Start);
-                    contenedor.append(&pista);
-                }
+                let entry_asset = fila_selector_asset(
+                    contenedor,
+                    "Asset (clave de assets.json)",
+                    &obj.asset,
+                    &assets_visuales,
+                );
                 let entry_id = fila_texto(
                     contenedor,
                     "ID interactivo (opcional)",
@@ -138,10 +206,11 @@ pub fn refrescar_inspector(
                     &["derecha", "izquierda"],
                     if npc.mira == DireccionDeMirada::Derecha { 0 } else { 1 },
                 );
-                let entry_anima = fila_texto(
+                let entry_anima = fila_selector_asset(
                     contenedor,
                     "Pose inicial (anima)",
                     npc.anima.as_deref().unwrap_or(""),
+                    &assets_visuales,
                 );
                 let spin_x = fila_numero(contenedor, "X (px)", npc.posicion.x, -5000.0, 10000.0);
                 let spin_y = fila_numero(contenedor, "Y (px)", npc.posicion.y, -5000.0, 10000.0);
@@ -185,10 +254,11 @@ pub fn refrescar_inspector(
                     &["derecha", "izquierda"],
                     if inicio.mira == DireccionDeMirada::Derecha { 0 } else { 1 },
                 );
-                let entry_anima = fila_texto(
+                let entry_anima = fila_selector_asset(
                     contenedor,
                     "Pose inicial (anima)",
                     inicio.anima.as_deref().unwrap_or(""),
+                    &assets_visuales,
                 );
                 let spin_x = fila_numero(contenedor, "X (px)", inicio.posicion.x, -5000.0, 10000.0);
                 let spin_y = fila_numero(contenedor, "Y (px)", inicio.posicion.y, -5000.0, 10000.0);
@@ -293,7 +363,12 @@ pub fn refrescar_inspector(
         ReferenciaDeElemento::Telon(id) => {
             if let Some(telon) = mapa_clon.telones.iter().find(|t| t.id_objeto == id) {
                 let entry_nombre = fila_texto(contenedor, "Nombre", &telon.nombre);
-                let entry_asset = fila_texto(contenedor, "Asset (clave)", &telon.asset);
+                let entry_asset = fila_selector_asset(
+                    contenedor,
+                    "Asset (clave de assets.json)",
+                    &telon.asset,
+                    &assets_visuales,
+                );
                 let spin_alto = fila_numero(contenedor, "Alto (px)", telon.alto_en_pixeles, 10.0, 5000.0);
                 let spin_x1 = fila_numero(contenedor, "Inicio X", telon.inicio.x, -5000.0, 10000.0);
                 let spin_y1 = fila_numero(contenedor, "Inicio Y", telon.inicio.y, -5000.0, 10000.0);
@@ -338,7 +413,7 @@ pub fn refrescar_inspector(
                     let spin_w = fila_numero(contenedor, "Ancho (px)", rect.ancho, 10.0, 10000.0);
                     let spin_h = fila_numero(contenedor, "Alto (px)", rect.alto, 10.0, 10000.0);
                     let boton_aplicar = Button::with_label("Aplicar cambios");
-                boton_aplicar.add_css_class("accion-primaria");
+                    boton_aplicar.add_css_class("accion-primaria");
                     let ctrl = Rc::clone(&controlador);
                     let notificar = Rc::clone(&al_cambiar);
                     boton_aplicar.connect_clicked(move |_| {
@@ -398,7 +473,8 @@ pub fn refrescar_inspector(
         let ctrl = Rc::clone(&controlador);
         let notificar = Rc::clone(&al_cambiar);
         boton_eliminar.connect_clicked(move |_| {
-            if ctrl.borrow_mut().eliminar_elemento_seleccionado() {
+            let eliminado = { ctrl.borrow_mut().eliminar_elemento_seleccionado() };
+            if eliminado {
                 notificar();
             }
         });
@@ -420,6 +496,45 @@ fn fila_texto(contenedor: &GtkBox, etiqueta: &str, valor: &str) -> Entry {
     entrada.set_text(valor);
     caja.append(&lbl);
     caja.append(&entrada);
+    contenedor.append(&caja);
+    entrada
+}
+
+fn fila_selector_asset(
+    contenedor: &GtkBox,
+    etiqueta: &str,
+    valor_actual: &str,
+    claves_visuales: &[String],
+) -> Entry {
+    let caja = GtkBox::new(Orientation::Vertical, 3);
+    let lbl = Label::new(Some(etiqueta));
+    lbl.set_halign(gtk4::Align::Start);
+    let entrada = Entry::new();
+    entrada.set_text(valor_actual);
+    caja.append(&lbl);
+    caja.append(&entrada);
+
+    if !claves_visuales.is_empty() {
+        let mut opciones = vec!["— Elegir asset visual —".to_string()];
+        opciones.extend(claves_visuales.iter().cloned());
+        let refs: Vec<&str> = opciones.iter().map(String::as_str).collect();
+        let combo = DropDown::new(Some(StringList::new(&refs)), None::<gtk4::Expression>);
+        if let Some(pos) = claves_visuales.iter().position(|c| c == valor_actual) {
+            combo.set_selected((pos + 1) as u32);
+        }
+        let ent_ref = entrada.clone();
+        let lista_clon = opciones.clone();
+        combo.connect_selected_notify(move |cb| {
+            let idx = cb.selected() as usize;
+            if idx > 0 {
+                if let Some(clave) = lista_clon.get(idx) {
+                    ent_ref.set_text(clave);
+                }
+            }
+        });
+        caja.append(&combo);
+    }
+
     contenedor.append(&caja);
     entrada
 }

@@ -409,6 +409,207 @@ fn leer_medida_svg(texto: &str) -> Option<f64> {
     limpio.parse::<f64>().ok()
 }
 
+/// Categoría visual para filtrar el explorador de assets estilo Godot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CategoriaDeAsset {
+    Todos,
+    Imagenes,
+    Animaciones,
+    Audio,
+    Video,
+}
+
+impl CategoriaDeAsset {
+    pub const TODAS: &'static [CategoriaDeAsset] = &[
+        CategoriaDeAsset::Todos,
+        CategoriaDeAsset::Imagenes,
+        CategoriaDeAsset::Animaciones,
+        CategoriaDeAsset::Audio,
+        CategoriaDeAsset::Video,
+    ];
+
+    pub fn etiqueta(self) -> &'static str {
+        match self {
+            CategoriaDeAsset::Todos => "Todos",
+            CategoriaDeAsset::Imagenes => "Imágenes",
+            CategoriaDeAsset::Animaciones => "Animaciones",
+            CategoriaDeAsset::Audio => "Audio",
+            CategoriaDeAsset::Video => "Video",
+        }
+    }
+
+    pub fn incluye(self, entrada: &EntradaDeAsset) -> bool {
+        match self {
+            CategoriaDeAsset::Todos => true,
+            CategoriaDeAsset::Imagenes => matches!(entrada, EntradaDeAsset::Imagen { .. }),
+            CategoriaDeAsset::Animaciones => matches!(entrada, EntradaDeAsset::Animacion { .. }),
+            CategoriaDeAsset::Audio => matches!(entrada, EntradaDeAsset::Audio { .. }),
+            CategoriaDeAsset::Video => matches!(entrada, EntradaDeAsset::Video { .. }),
+        }
+    }
+}
+
+/// Plantillas rápidas de dibujo SVG estilo papel recortado para crear assets sin salir del IDE.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PlantillaSvgVisual {
+    Personaje,
+    ObjetoParado,
+    TapetePlano,
+    LetreroColgado,
+    TelonDeFondo,
+    Suelo,
+}
+
+impl PlantillaSvgVisual {
+    pub const TODAS: &'static [PlantillaSvgVisual] = &[
+        PlantillaSvgVisual::Personaje,
+        PlantillaSvgVisual::ObjetoParado,
+        PlantillaSvgVisual::TapetePlano,
+        PlantillaSvgVisual::LetreroColgado,
+        PlantillaSvgVisual::TelonDeFondo,
+        PlantillaSvgVisual::Suelo,
+    ];
+
+    pub fn etiqueta(self) -> &'static str {
+        match self {
+            PlantillaSvgVisual::Personaje => "Personaje (110×170)",
+            PlantillaSvgVisual::ObjetoParado => "Decorado parado (140×180)",
+            PlantillaSvgVisual::TapetePlano => "Tapete / plano (240×140)",
+            PlantillaSvgVisual::LetreroColgado => "Letrero colgado (260×90)",
+            PlantillaSvgVisual::TelonDeFondo => "Telón de fondo (1024×420)",
+            PlantillaSvgVisual::Suelo => "Suelo base (2048×768)",
+        }
+    }
+
+    pub fn prefijo_sugerido(self) -> &'static str {
+        match self {
+            PlantillaSvgVisual::Personaje => "spr_personaje",
+            PlantillaSvgVisual::ObjetoParado => "obj_decorado",
+            PlantillaSvgVisual::TapetePlano => "tapete",
+            PlantillaSvgVisual::LetreroColgado => "letrero",
+            PlantillaSvgVisual::TelonDeFondo => "telon_fondo",
+            PlantillaSvgVisual::Suelo => "suelo_nivel",
+        }
+    }
+}
+
+/// Genera un SVG válido con `viewBox` listo para usarse en `escenario-engine`.
+pub fn generar_svg_desde_plantilla(plantilla: PlantillaSvgVisual, color_hex: &str) -> String {
+    let color = if color_hex.starts_with('#')
+        && (color_hex.len() == 4 || color_hex.len() == 7)
+        && color_hex[1..].chars().all(|c| c.is_ascii_hexdigit())
+    {
+        color_hex
+    } else {
+        "#458588"
+    };
+
+    match plantilla {
+        PlantillaSvgVisual::Personaje => format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 110 170">
+  <ellipse cx="55" cy="158" rx="34" ry="8" fill="#00000033"/>
+  <rect x="30" y="74" width="50" height="74" rx="18" fill="{color}"/>
+  <circle cx="55" cy="44" r="28" fill="#fde68a" stroke="#2b2b2b" stroke-width="3"/>
+  <circle cx="64" cy="40" r="4" fill="#2b2b2b"/>
+  <path d="M50 54 Q60 62 68 54" stroke="#2b2b2b" stroke-width="3" fill="none" stroke-linecap="round"/>
+</svg>
+"##
+        ),
+        PlantillaSvgVisual::ObjetoParado => format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 140 180">
+  <ellipse cx="70" cy="168" rx="46" ry="8" fill="#00000028"/>
+  <rect x="20" y="34" width="100" height="128" rx="14" fill="{color}" stroke="#2b2b2b" stroke-width="4"/>
+  <rect x="32" y="48" width="76" height="44" rx="8" fill="#fffdf5" opacity="0.75"/>
+</svg>
+"##
+        ),
+        PlantillaSvgVisual::TapetePlano => format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 140">
+  <rect x="8" y="8" width="224" height="124" rx="16" fill="{color}" stroke="#fffdf5" stroke-width="5"/>
+  <rect x="24" y="24" width="192" height="92" rx="10" fill="#fffdf5" opacity="0.22"/>
+</svg>
+"##
+        ),
+        PlantillaSvgVisual::LetreroColgado => format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 260 90">
+  <line x1="50" y1="0" x2="50" y2="24" stroke="#2b2b2b" stroke-width="4"/>
+  <line x1="210" y1="0" x2="210" y2="24" stroke="#2b2b2b" stroke-width="4"/>
+  <rect x="14" y="20" width="232" height="58" rx="12" fill="{color}" stroke="#2b2b2b" stroke-width="4"/>
+  <circle cx="48" cy="49" r="14" fill="#fffdf5" opacity="0.85"/>
+  <rect x="74" y="38" width="142" height="22" rx="6" fill="#fffdf5" opacity="0.75"/>
+</svg>
+"##
+        ),
+        PlantillaSvgVisual::TelonDeFondo => format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 420">
+  <rect x="0" y="0" width="1024" height="420" fill="{color}"/>
+  <rect x="60" y="90" width="220" height="330" rx="8" fill="#2b2b2b" opacity="0.25"/>
+  <rect x="340" y="50" width="260" height="370" rx="8" fill="#fffdf5" opacity="0.18"/>
+  <rect x="660" y="110" width="280" height="310" rx="8" fill="#2b2b2b" opacity="0.20"/>
+</svg>
+"##
+        ),
+        PlantillaSvgVisual::Suelo => format!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 2048 768">
+  <rect width="2048" height="768" fill="{color}"/>
+  <rect x="40" y="190" width="1968" height="530" rx="28" fill="#fffdf5" opacity="0.25"/>
+</svg>
+"##
+        ),
+    }
+}
+
+/// Normaliza un nombre arbitrario a una clave ASCII segura para archivos y `assets.json`.
+pub fn normalizar_clave_de_asset(nombre: &str) -> String {
+    let mut salida = String::new();
+    for c in nombre.chars() {
+        if c.is_ascii_alphanumeric() || c == '_' {
+            salida.push(c.to_ascii_lowercase());
+        } else if (c == ' ' || c == '-') && !salida.ends_with('_') && !salida.is_empty() {
+            salida.push('_');
+        }
+    }
+    let limpio = salida.trim_matches('_');
+    if limpio.is_empty() {
+        "asset_nuevo".to_string()
+    } else {
+        limpio.to_string()
+    }
+}
+
+/// Valida el nombre y extensión de un archivo externo a importar, devolviendo
+/// `(subcarpeta, nombre_archivo_normalizado)` compatible con `escenario-engine`.
+pub fn clasificar_archivo_importado(nombre_archivo: &str) -> Result<(&'static str, String), String> {
+    let solo_nombre = nombre_archivo
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or("")
+        .trim();
+
+    if solo_nombre.is_empty() || solo_nombre.starts_with('.') {
+        return Err("el nombre del archivo no es válido".to_string());
+    }
+
+    let Some((base, ext)) = solo_nombre.rsplit_once('.') else {
+        return Err(format!("el archivo \"{solo_nombre}\" no tiene extensión"));
+    };
+
+    let ext_lower = ext.to_ascii_lowercase();
+    let clave = normalizar_clave_de_asset(base);
+
+    match ext_lower.as_str() {
+        "svg" => Ok(("img", format!("{clave}.svg"))),
+        "mp3" | "ogg" | "wav" | "m4a" => Ok(("voz", format!("{clave}.{ext_lower}"))),
+        "mp4" => Ok(("video", format!("{clave}.mp4"))),
+        "png" | "jpg" | "jpeg" | "webp" => Err(format!(
+            "\"{solo_nombre}\" es una imagen raster (.{ext_lower}). En escenario-engine 3.0 todas las imágenes deben ser .svg vectoriales"
+        )),
+        otro => Err(format!(
+            "formato \".{otro}\" no compatible en \"{solo_nombre}\". Usa .svg, .mp3, .ogg, .wav, .m4a o .mp4"
+        )),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -466,4 +667,23 @@ mod tests {
         assert_eq!(resultado.errores.len(), 1);
         assert!(resultado.errores[0].contains("img/fondo.png"));
     }
+
+    #[test]
+    fn clasifica_archivos_importados_y_genera_plantillas_svg_validas() {
+        assert_eq!(
+            clasificar_archivo_importado("/ruta/Mi Arbol.SVG"),
+            Ok(("img", "mi_arbol.svg".to_string()))
+        );
+        assert_eq!(
+            clasificar_archivo_importado("vo_hola.mp3"),
+            Ok(("voz", "vo_hola.mp3".to_string()))
+        );
+        assert!(clasificar_archivo_importado("foto.png").is_err());
+
+        for &plantilla in PlantillaSvgVisual::TODAS {
+            let svg = generar_svg_desde_plantilla(plantilla, "#3cff64");
+            assert!(leer_dimensiones_svg(&svg).is_some());
+        }
+    }
 }
+

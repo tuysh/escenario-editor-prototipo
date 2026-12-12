@@ -779,6 +779,181 @@ impl MapaDelNivel {
             }
         }
     }
+
+    /// Coloca un asset visual (imagen o animación) sobre el mapa según el modo elegido,
+    /// asignando su clave y proporciones reales estilo Godot.
+    pub fn colocar_asset_visual(
+        &mut self,
+        clave: &str,
+        archivo_relativo: &str,
+        ancho_svg: f64,
+        alto_svg: f64,
+        posicion: Punto2D,
+        modo: ModoDeColocacionDeAsset,
+    ) -> Option<ReferenciaDeElemento> {
+        let modo_resuelto = match modo {
+            ModoDeColocacionDeAsset::Automatico => {
+                if clave.starts_with("suelo") {
+                    ModoDeColocacionDeAsset::Suelo
+                } else if clave.starts_with("telon") {
+                    ModoDeColocacionDeAsset::Telon
+                } else if clave.starts_with("spr_") {
+                    ModoDeColocacionDeAsset::Npc
+                } else {
+                    ModoDeColocacionDeAsset::DecoradoParado
+                }
+            }
+            otro => otro,
+        };
+
+        let nombre_bonito = clave.replace('_', " ");
+        let id = self.reservar_id_objeto();
+
+        match modo_resuelto {
+            ModoDeColocacionDeAsset::Automatico => None,
+            ModoDeColocacionDeAsset::DecoradoParado => {
+                let w = ancho_svg.clamp(40.0, 600.0);
+                let h = (alto_svg * 0.30).clamp(24.0, 220.0);
+                self.decorado.push(ObjetoDeDecorado {
+                    id_objeto: id,
+                    nombre: nombre_bonito,
+                    clase: ClaseDeDecorado::Parado,
+                    rectangulo: Rectangulo::nuevo(posicion.x - w * 0.5, posicion.y - h * 0.5, w, h),
+                    asset: clave.to_string(),
+                    id_logico: None,
+                    altura_en_pixeles: None,
+                    visible_cuando: None,
+                });
+                Some(ReferenciaDeElemento::Decorado(id))
+            }
+            ModoDeColocacionDeAsset::DecoradoPlano => {
+                let w = ancho_svg.clamp(40.0, 800.0);
+                let h = alto_svg.clamp(30.0, 600.0);
+                self.decorado.push(ObjetoDeDecorado {
+                    id_objeto: id,
+                    nombre: nombre_bonito,
+                    clase: ClaseDeDecorado::Plano,
+                    rectangulo: Rectangulo::nuevo(posicion.x - w * 0.5, posicion.y - h * 0.5, w, h),
+                    asset: clave.to_string(),
+                    id_logico: None,
+                    altura_en_pixeles: None,
+                    visible_cuando: None,
+                });
+                Some(ReferenciaDeElemento::Decorado(id))
+            }
+            ModoDeColocacionDeAsset::DecoradoColgado => {
+                let w = ancho_svg.clamp(60.0, 800.0);
+                self.decorado.push(ObjetoDeDecorado {
+                    id_objeto: id,
+                    nombre: nombre_bonito,
+                    clase: ClaseDeDecorado::Colgado,
+                    rectangulo: Rectangulo::nuevo(posicion.x - w * 0.5, posicion.y - 10.0, w, 20.0),
+                    asset: clave.to_string(),
+                    id_logico: None,
+                    altura_en_pixeles: Some(220.0),
+                    visible_cuando: None,
+                });
+                Some(ReferenciaDeElemento::Decorado(id))
+            }
+            ModoDeColocacionDeAsset::Npc => {
+                let id_personaje = clave
+                    .strip_prefix("spr_")
+                    .unwrap_or(clave)
+                    .to_string();
+                self.npcs.push(NpcEnMapa {
+                    id_objeto: id,
+                    nombre: nombre_bonito,
+                    id_personaje,
+                    posicion,
+                    mira: DireccionDeMirada::Izquierda,
+                    anima: None,
+                });
+                Some(ReferenciaDeElemento::Npc(id))
+            }
+            ModoDeColocacionDeAsset::Telon => {
+                let largo = ancho_svg.clamp(160.0, 2400.0);
+                let alto_px = alto_svg.clamp(120.0, 1000.0);
+                self.telones.push(Telon {
+                    id_objeto: id,
+                    nombre: nombre_bonito,
+                    inicio: Punto2D::nuevo(posicion.x - largo * 0.5, posicion.y),
+                    fin: Punto2D::nuevo(posicion.x + largo * 0.5, posicion.y),
+                    asset: clave.to_string(),
+                    alto_en_pixeles: alto_px,
+                });
+                Some(ReferenciaDeElemento::Telon(id))
+            }
+            ModoDeColocacionDeAsset::Suelo => {
+                self.suelo = Some(CapaDeSuelo {
+                    imagen: archivo_relativo.to_string(),
+                    asset: clave.to_string(),
+                    desplazamiento: Punto2D::nuevo(0.0, 0.0),
+                });
+                None
+            }
+        }
+    }
+}
+
+/// Modo de inserción al arrastrar o colocar un asset visual sobre el mapa.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ModoDeColocacionDeAsset {
+    Automatico,
+    DecoradoParado,
+    DecoradoPlano,
+    DecoradoColgado,
+    Npc,
+    Telon,
+    Suelo,
+}
+
+impl ModoDeColocacionDeAsset {
+    pub const TODOS: &'static [ModoDeColocacionDeAsset] = &[
+        ModoDeColocacionDeAsset::Automatico,
+        ModoDeColocacionDeAsset::DecoradoParado,
+        ModoDeColocacionDeAsset::DecoradoPlano,
+        ModoDeColocacionDeAsset::DecoradoColgado,
+        ModoDeColocacionDeAsset::Npc,
+        ModoDeColocacionDeAsset::Telon,
+        ModoDeColocacionDeAsset::Suelo,
+    ];
+
+    pub fn etiqueta(self) -> &'static str {
+        match self {
+            ModoDeColocacionDeAsset::Automatico => "Auto (según clave)",
+            ModoDeColocacionDeAsset::DecoradoParado => "Decorado parado",
+            ModoDeColocacionDeAsset::DecoradoPlano => "Decorado plano",
+            ModoDeColocacionDeAsset::DecoradoColgado => "Decorado colgado",
+            ModoDeColocacionDeAsset::Npc => "NPC",
+            ModoDeColocacionDeAsset::Telon => "Telón",
+            ModoDeColocacionDeAsset::Suelo => "Suelo del nivel",
+        }
+    }
+
+    pub fn como_clave(self) -> &'static str {
+        match self {
+            ModoDeColocacionDeAsset::Automatico => "auto",
+            ModoDeColocacionDeAsset::DecoradoParado => "parado",
+            ModoDeColocacionDeAsset::DecoradoPlano => "plano",
+            ModoDeColocacionDeAsset::DecoradoColgado => "colgado",
+            ModoDeColocacionDeAsset::Npc => "npc",
+            ModoDeColocacionDeAsset::Telon => "telon",
+            ModoDeColocacionDeAsset::Suelo => "suelo",
+        }
+    }
+
+    pub fn desde_clave(clave: &str) -> Option<Self> {
+        match clave {
+            "auto" => Some(ModoDeColocacionDeAsset::Automatico),
+            "parado" => Some(ModoDeColocacionDeAsset::DecoradoParado),
+            "plano" => Some(ModoDeColocacionDeAsset::DecoradoPlano),
+            "colgado" => Some(ModoDeColocacionDeAsset::DecoradoColgado),
+            "npc" => Some(ModoDeColocacionDeAsset::Npc),
+            "telon" => Some(ModoDeColocacionDeAsset::Telon),
+            "suelo" => Some(ModoDeColocacionDeAsset::Suelo),
+            _ => None,
+        }
+    }
 }
 
 #[cfg(test)]
@@ -811,5 +986,43 @@ mod tests {
         assert_eq!(mapa.npcs.len(), 1);
         assert!(mapa.eliminar_elemento(ref_npc));
         assert!(mapa.npcs.is_empty());
+    }
+
+    #[test]
+    fn colocar_asset_visual_en_modo_automatico_detecta_suelo_npc_y_decorado() {
+        let mut mapa = MapaDelNivel::nuevo_base();
+
+        let ref_suelo = mapa.colocar_asset_visual(
+            "suelo_plaza",
+            "img/suelo_plaza.svg",
+            2048.0,
+            768.0,
+            Punto2D::nuevo(100.0, 100.0),
+            ModoDeColocacionDeAsset::Automatico,
+        );
+        assert_eq!(ref_suelo, None);
+        assert_eq!(mapa.suelo.as_ref().unwrap().asset, "suelo_plaza");
+
+        let ref_npc = mapa.colocar_asset_visual(
+            "spr_tortu",
+            "img/spr_tortu.svg",
+            110.0,
+            170.0,
+            Punto2D::nuevo(500.0, 400.0),
+            ModoDeColocacionDeAsset::Automatico,
+        );
+        assert!(matches!(ref_npc, Some(ReferenciaDeElemento::Npc(_))));
+        assert_eq!(mapa.npcs[0].id_personaje, "tortu");
+
+        let ref_dec = mapa.colocar_asset_visual(
+            "arbol",
+            "img/arbol.svg",
+            180.0,
+            280.0,
+            Punto2D::nuevo(700.0, 400.0),
+            ModoDeColocacionDeAsset::Automatico,
+        );
+        assert!(matches!(ref_dec, Some(ReferenciaDeElemento::Decorado(_))));
+        assert_eq!(mapa.decorado[0].asset, "arbol");
     }
 }

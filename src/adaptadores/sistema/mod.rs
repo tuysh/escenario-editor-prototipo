@@ -78,3 +78,43 @@ impl MonitorDeMemoria for MonitorDeMemoriaDelSistema {
         }
     }
 }
+
+/// Ruta multiplataforma donde se guarda la lista de proyectos recientes (`recientes.json`).
+pub fn ruta_archivo_recientes() -> String {
+    let base = {
+        #[cfg(target_os = "windows")]
+        {
+            std::env::var("APPDATA").ok().or_else(|| std::env::var("USERPROFILE").ok())
+        }
+        #[cfg(target_os = "macos")]
+        {
+            std::env::var("HOME")
+                .ok()
+                .map(|h| format!("{h}/Library/Application Support"))
+        }
+        #[cfg(all(not(target_os = "windows"), not(target_os = "macos")))]
+        {
+            std::env::var("XDG_CONFIG_HOME")
+                .ok()
+                .filter(|v| !v.trim().is_empty())
+                .or_else(|| std::env::var("HOME").ok().map(|h| format!("{h}/.config")))
+        }
+    }
+    .unwrap_or_else(|| ".".to_string());
+
+    format!(
+        "{}/escenario-editor/recientes.json",
+        base.trim_end_matches(['/', '\\'])
+    )
+}
+
+/// Carpeta sugerida por defecto al elegir destino para un proyecto nuevo.
+pub fn carpeta_proyectos_predeterminada() -> String {
+    if let Ok(actual) = std::env::current_dir() {
+        return actual.to_string_lossy().into_owned();
+    }
+    std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .unwrap_or_else(|_| ".".to_string())
+}
+

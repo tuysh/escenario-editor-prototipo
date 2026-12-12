@@ -7,6 +7,7 @@ use crate::dominio::assets::{ConfiguracionDeAssets, ManifiestoDeAssets};
 use crate::dominio::contenido::ContenidoDelNivel;
 use crate::dominio::mapa::MapaDelNivel;
 use crate::dominio::proyecto::{ConfiguracionDelProyecto, DescripcionDeNivel};
+use crate::dominio::recientes::ProyectoReciente;
 
 /// Puerto de lectura y escritura de archivos locales o en memoria.
 pub trait RepositorioDeArchivos {
@@ -14,6 +15,7 @@ pub trait RepositorioDeArchivos {
     fn leer_bytes(&self, ruta: &str) -> Result<Vec<u8>, String>;
     fn escribir_texto(&self, ruta: &str, contenido: &str) -> Result<(), String>;
     fn escribir_bytes(&self, ruta: &str, bytes: &[u8]) -> Result<(), String>;
+    fn eliminar_archivo(&self, ruta: &str) -> Result<(), String>;
     fn existe(&self, ruta: &str) -> bool;
     fn crear_carpeta(&self, ruta: &str) -> Result<(), String>;
     /// Lista todas las rutas relativas (separadas con `/`) dentro de `carpeta`.
@@ -38,6 +40,10 @@ pub trait FormatoDeArchivos {
     fn escribir_manifiesto(&self, manifiesto: &ManifiestoDeAssets) -> Result<String, String>;
 
     fn leer_configuracion_de_assets(&self, texto: &str) -> Result<ConfiguracionDeAssets, String>;
+    fn escribir_configuracion_de_assets(&self, config: &ConfiguracionDeAssets) -> Result<String, String>;
+
+    fn leer_recientes(&self, texto: &str) -> Result<Vec<ProyectoReciente>, String>;
+    fn escribir_recientes(&self, recientes: &[ProyectoReciente]) -> Result<String, String>;
 }
 
 /// Parámetros para arrancar el servidor local de pruebas del juego.

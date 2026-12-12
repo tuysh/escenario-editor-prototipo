@@ -10,5 +10,7 @@ pub mod historial;
 pub mod mapa;
 pub mod minijuego;
 pub mod proyecto;
+pub mod recientes;
+pub mod svg_mini;
 pub mod validacion;
 pub mod valor;

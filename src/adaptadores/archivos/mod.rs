@@ -38,6 +38,14 @@ impl RepositorioDeArchivos for ArchivosDelDisco {
         fs::write(path, bytes).map_err(|e| format!("no se pudo escribir \"{ruta}\": {e}"))
     }
 
+    fn eliminar_archivo(&self, ruta: &str) -> Result<(), String> {
+        let path = Path::new(ruta);
+        if !path.exists() {
+            return Ok(());
+        }
+        fs::remove_file(path).map_err(|e| format!("no se pudo eliminar \"{ruta}\": {e}"))
+    }
+
     fn existe(&self, ruta: &str) -> bool {
         Path::new(ruta).exists()
     }
@@ -66,10 +74,20 @@ fn recorrer_carpeta(base: &Path, actual: &Path, salida: &mut Vec<String>) -> Res
     for entrada in entradas {
         let entrada =
             entrada.map_err(|e| format!("error al leer carpeta \"{}\": {e}", actual.display()))?;
+        let Ok(tipo) = entrada.file_type() else {
+            continue;
+        };
+        if tipo.is_symlink() {
+            continue;
+        }
         let ruta = entrada.path();
-        if ruta.is_dir() {
+        if tipo.is_dir() {
+            let nombre = entrada.file_name();
+            if nombre == ".git" || nombre == "node_modules" || nombre == "target" {
+                continue;
+            }
             recorrer_carpeta(base, &ruta, salida)?;
-        } else if ruta.is_file() {
+        } else if tipo.is_file() {
             let relativa = ruta
                 .strip_prefix(base)
                 .map_err(|e| format!("ruta inesperada \"{}\": {e}", ruta.display()))?;

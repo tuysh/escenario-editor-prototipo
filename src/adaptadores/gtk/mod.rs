@@ -1,11 +1,15 @@
 //! Adaptador de entrada visual en GTK4 (compatible con Linux, Windows y macOS).
 
+pub mod bienvenida;
 pub mod editor_contenido;
 pub mod editor_minijuegos;
 pub mod estilos;
+pub mod explorador_assets;
 pub mod inspector;
 pub mod lienzo;
 pub mod panel_assets;
+pub mod selectores;
+pub mod svg_cairo;
 pub mod ventana;
 
 use std::cell::RefCell;

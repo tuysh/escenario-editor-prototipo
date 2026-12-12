@@ -5,4 +5,5 @@
 
 pub mod controlador;
 pub mod empaquetar;
+pub mod gestion_assets;
 pub mod host_web;

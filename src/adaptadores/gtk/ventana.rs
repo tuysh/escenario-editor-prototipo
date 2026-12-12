@@ -7,7 +7,7 @@
 //! - Barra de estado con alternador de variantes Codely, indicador de servidor y medidor de RAM.
 //! - Atajos de teclado: Ctrl+S, Ctrl+Z, Ctrl+Shift+Z, Alt+1..4, Alt+6, F5.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gtk4::gdk;
@@ -20,13 +20,17 @@ use gtk4::{
     Stack, StringList, TextView, Window,
 };
 
+use crate::adaptadores::gtk::bienvenida::VistaDeBienvenida;
 use crate::adaptadores::gtk::editor_contenido::VistaDeContenido;
 use crate::adaptadores::gtk::editor_minijuegos::VistaDeMinijuegos;
 use crate::adaptadores::gtk::estilos::{GestorDeTema, VarianteDeTemaCodely};
+use crate::adaptadores::gtk::explorador_assets::DockExploradorDeAssets;
 use crate::adaptadores::gtk::inspector::refrescar_inspector;
 use crate::adaptadores::gtk::lienzo::{crear_lienzo_mapa, EstadoDelLienzo};
 use crate::adaptadores::gtk::panel_assets::VistaDeAssetsYPublicacion;
+use crate::adaptadores::gtk::svg_cairo::CacheDeEscenasSvg;
 use crate::aplicacion::controlador::ControladorDelIde;
+use crate::dominio::geometria::Punto2D;
 use crate::dominio::mapa::PiezaDePaleta;
 
 pub fn construir_y_mostrar_ventana(
@@ -59,6 +63,10 @@ pub fn construir_y_mostrar_ventana(
     // Grupo de proyecto y nivel.
     let grupo_proyecto = GtkBox::new(Orientation::Horizontal, 4);
     grupo_proyecto.add_css_class("grupo-toolbar");
+    let btn_proyectos = Button::with_label("⌂ Proyectos");
+    btn_proyectos.set_tooltip_text(Some(
+        "Volver a la ventana de bienvenida y proyectos recientes",
+    ));
     let btn_abrir = Button::with_label("Abrir");
     btn_abrir.set_tooltip_text(Some("Abrir carpeta de proyecto o ejemplo de escenario-engine"));
     let btn_nuevo = Button::with_label("Nuevo");
@@ -67,6 +75,7 @@ pub fn construir_y_mostrar_ventana(
     combo_niveles.set_width_request(145);
     let btn_nuevo_nivel = Button::with_label("+");
     btn_nuevo_nivel.set_tooltip_text(Some("Agregar nuevo nivel al proyecto"));
+    grupo_proyecto.append(&btn_proyectos);
     grupo_proyecto.append(&btn_abrir);
     grupo_proyecto.append(&btn_nuevo);
     grupo_proyecto.append(&combo_niveles);
@@ -119,6 +128,11 @@ pub fn construir_y_mostrar_ventana(
     // 2. Estado compartido y callback central de refresco
     // -----------------------------------------------------------------
     let estado_lienzo = Rc::new(RefCell::new(EstadoDelLienzo::default()));
+    let cache_svg = Rc::new(CacheDeEscenasSvg::nueva());
+    let stack_raiz = Stack::new();
+    stack_raiz.set_hexpand(true);
+    stack_raiz.set_vexpand(true);
+    let bienvenida_slot: Rc<RefCell<Option<Rc<VistaDeBienvenida>>>> = Rc::new(RefCell::new(None));
     let refresco_callback: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::new(RefCell::new(None));
     let disparar_refresco: Rc<dyn Fn()> = {
         let cb_slot = Rc::clone(&refresco_callback);
@@ -190,15 +204,20 @@ pub fn construir_y_mostrar_ventana(
     let lienzo = crear_lienzo_mapa(
         Rc::clone(&controlador),
         Rc::clone(&estado_lienzo),
+        Rc::clone(&cache_svg),
         Rc::clone(&disparar_refresco),
     );
+    let obtener_centro_mapa: Rc<dyn Fn() -> Punto2D> = {
+        let est = Rc::clone(&estado_lienzo);
+        Rc::new(move || est.borrow().pantalla_a_mapa(360.0, 240.0))
+    };
 
-    // Tool Window izquierda: Paleta + Capas.
+    // Tool Window izquierda: Paleta + Capas arriba y Assets estilo Godot abajo.
     let toolwindow_paleta = GtkBox::new(Orientation::Vertical, 0);
     toolwindow_paleta.add_css_class("panel-toolwindow");
-    toolwindow_paleta.set_width_request(225);
+    toolwindow_paleta.set_width_request(258);
 
-    let (cab_paleta, btn_ocultar_paleta) = crear_cabecera_toolwindow("Paleta y Capas", "arrastra al mapa");
+    let (cab_paleta, btn_ocultar_paleta) = crear_cabecera_toolwindow("Paleta y Assets", "arrastra al mapa");
     toolwindow_paleta.append(&cab_paleta);
 
     let contenido_paleta = GtkBox::new(Orientation::Vertical, 3);
@@ -231,7 +250,12 @@ pub fn construir_y_mostrar_ventana(
         let notificar = Rc::clone(&disparar_refresco);
         boton.connect_clicked(move |_| {
             let centro = est.borrow().pantalla_a_mapa(360.0, 240.0);
-            if ctrl.borrow_mut().soltar_pieza_en_mapa(pieza, centro).is_some() {
+            let agregado = {
+                ctrl.borrow_mut()
+                    .soltar_pieza_en_mapa(pieza, centro)
+                    .is_some()
+            };
+            if agregado {
                 notificar();
             }
         });
@@ -252,7 +276,33 @@ pub fn construir_y_mostrar_ventana(
     let scroll_paleta = ScrolledWindow::new();
     scroll_paleta.set_vexpand(true);
     scroll_paleta.set_child(Some(&contenido_paleta));
-    toolwindow_paleta.append(&scroll_paleta);
+
+    let dock_assets = DockExploradorDeAssets::nuevo(
+        ventana.upcast_ref::<Window>(),
+        Rc::clone(&controlador),
+        Rc::clone(&obtener_centro_mapa),
+        Rc::clone(&disparar_refresco),
+    );
+    let caja_dock_assets = GtkBox::new(Orientation::Vertical, 2);
+    caja_dock_assets.set_vexpand(true);
+    let lbl_dock_assets = Label::new(Some("ASSETS (ESTILO GODOT)"));
+    lbl_dock_assets.add_css_class("titulo-seccion");
+    lbl_dock_assets.set_halign(gtk4::Align::Start);
+    lbl_dock_assets.set_margin_top(6);
+    lbl_dock_assets.set_margin_start(8);
+    caja_dock_assets.append(&lbl_dock_assets);
+    caja_dock_assets.append(&dock_assets.contenedor);
+
+    let paned_paleta = Paned::new(Orientation::Vertical);
+    paned_paleta.set_start_child(Some(&scroll_paleta));
+    paned_paleta.set_end_child(Some(&caja_dock_assets));
+    paned_paleta.set_resize_start_child(false);
+    paned_paleta.set_resize_end_child(true);
+    paned_paleta.set_shrink_start_child(true);
+    paned_paleta.set_shrink_end_child(false);
+    paned_paleta.set_position(275);
+    paned_paleta.set_vexpand(true);
+    toolwindow_paleta.append(&paned_paleta);
 
     // Área central del mapa: barra de migas + controles de zoom + lienzo Cairo.
     let area_mapa = GtkBox::new(Orientation::Vertical, 0);
@@ -351,7 +401,7 @@ pub fn construir_y_mostrar_ventana(
     paned_mapa.set_resize_end_child(true);
     paned_mapa.set_shrink_start_child(false);
     paned_mapa.set_shrink_end_child(true);
-    paned_mapa.set_position(230);
+    paned_mapa.set_position(265);
 
     // --- Vistas 2, 3 y 4 ---
     let vista_contenido = VistaDeContenido::nueva(
@@ -363,6 +413,7 @@ pub fn construir_y_mostrar_ventana(
         Rc::clone(&disparar_refresco),
     );
     let vista_assets = VistaDeAssetsYPublicacion::nueva(
+        ventana.upcast_ref::<Window>(),
         Rc::clone(&controlador),
         Rc::clone(&disparar_refresco),
     );
@@ -504,31 +555,64 @@ pub fn construir_y_mostrar_ventana(
         });
     }
 
-    // Alternador instantáneo de variantes de Codely Theme.
-    {
+    // Alternador instantáneo de variantes de Codely Theme sincronizado entre editor y bienvenida.
+    let alternar_tema: Rc<dyn Fn()> = {
         let tema_ref = Rc::clone(&gestor_tema);
         let est_lienzo = Rc::clone(&estado_lienzo);
         let lienzo_ref = lienzo.clone();
         let btn_ref = btn_tema.clone();
-        btn_tema.connect_clicked(move |_| {
+        let ctrl_ref = Rc::clone(&controlador);
+        let b_slot = Rc::clone(&bienvenida_slot);
+        Rc::new(move || {
             let siguiente = tema_ref.borrow().variante().siguiente();
             tema_ref.borrow_mut().cambiar_a(siguiente);
             est_lienzo.borrow_mut().tema = siguiente;
             btn_ref.set_label(&format!("Tema: {}", siguiente.etiqueta()));
             lienzo_ref.queue_draw();
-        });
+            let ram = { ctrl_ref.borrow().ram_actual_en_mb() };
+            if let Some(bienvenida) = b_slot.borrow().as_ref() {
+                bienvenida.actualizar_tema_y_ram(siguiente.etiqueta(), ram);
+            }
+        })
+    };
+    {
+        let cb_tema = Rc::clone(&alternar_tema);
+        btn_tema.connect_clicked(move |_| cb_tema());
     }
 
+    let al_entrar_al_editor: Rc<dyn Fn()> = {
+        let stack_ref = stack_raiz.clone();
+        let notificar = Rc::clone(&disparar_refresco);
+        Rc::new(move || {
+            stack_ref.set_visible_child_name("editor");
+            notificar();
+        })
+    };
+
+    let vista_bienvenida = VistaDeBienvenida::nueva(
+        ventana.upcast_ref::<Window>(),
+        Rc::clone(&controlador),
+        Rc::clone(&al_entrar_al_editor),
+        Rc::clone(&alternar_tema),
+    );
+    *bienvenida_slot.borrow_mut() = Some(Rc::clone(&vista_bienvenida));
+    stack_raiz.add_named(&vista_bienvenida.contenedor, Some("bienvenida"));
+    stack_raiz.add_named(&raiz, Some("editor"));
+
     // -----------------------------------------------------------------
-    // 8. Función maestra de refresco de toda la ventana
+    // 8. Función maestra de refresco de toda la ventana (sin colisión RefCell)
     // -----------------------------------------------------------------
     let bloqueando_combo = Rc::new(RefCell::new(false));
     let ids_en_combo: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+    let en_refresco = Rc::new(Cell::new(false));
 
     {
         let ctrl = Rc::clone(&controlador);
+        let cache_ref = Rc::clone(&cache_svg);
         let lienzo_ref = lienzo.clone();
         let inspector_ref = caja_inspector.clone();
+        let dock_ref = Rc::clone(&dock_assets);
+        let centro_mapa_ref = Rc::clone(&obtener_centro_mapa);
         let v_cont = Rc::clone(&vista_contenido);
         let v_mini = Rc::clone(&vista_minijuegos);
         let v_assets = Rc::clone(&vista_assets);
@@ -545,35 +629,121 @@ pub fn construir_y_mostrar_ventana(
         let btn_reh = btn_rehacer.clone();
         let btn_det = btn_detener.clone();
         let notificar_interno = Rc::clone(&disparar_refresco);
+        let vb_ref = Rc::clone(&vista_bienvenida);
+        let tema_ref = Rc::clone(&gestor_tema);
+        let entrar_ref = Rc::clone(&al_entrar_al_editor);
+        let en_ref = Rc::clone(&en_refresco);
 
         *refresco_callback.borrow_mut() = Some(Rc::new(move || {
+            if en_ref.get() {
+                return;
+            }
+            en_ref.set(true);
+
+            cache_ref.limpiar();
             lienzo_ref.queue_draw();
             refrescar_inspector(
                 &inspector_ref,
                 Rc::clone(&ctrl),
                 Rc::clone(&notificar_interno),
             );
+            dock_ref.refrescar(
+                Rc::clone(&ctrl),
+                Rc::clone(&centro_mapa_ref),
+                Rc::clone(&notificar_interno),
+            );
 
-            let c = ctrl.borrow();
-            v_cont.refrescar(&c);
-            v_mini.refrescar(&c);
-            v_assets.refrescar(&c);
+            // Recolectamos todos los datos de solo lectura antes de tocar widgets o listas.
+            let (
+                puede_desh,
+                puede_reh,
+                ids,
+                indice_activo,
+                lineas,
+                errores,
+                advertencias,
+                texto_proy,
+                texto_migas,
+                url_servidor,
+                ram_mb,
+            ) = {
+                let c = ctrl.borrow();
+                v_cont.refrescar(&c);
+                v_mini.refrescar(&c);
+                v_assets.refrescar(&c);
 
-            btn_desh.set_sensitive(c.puede_deshacer_mapa());
-            btn_reh.set_sensitive(c.puede_rehacer_mapa());
-
-            // Actualizar selector de niveles.
-            *bloq.borrow_mut() = true;
-            let mut ids = Vec::new();
-            let mut indice_activo = 0u32;
-            if let Some(proyecto) = c.proyecto() {
-                for (i, id) in proyecto.niveles.keys().enumerate() {
-                    if c.id_nivel_activo() == Some(id.as_str()) {
-                        indice_activo = i as u32;
+                let mut ids = Vec::new();
+                let mut indice_activo = 0u32;
+                if let Some(proyecto) = c.proyecto() {
+                    for (i, id) in proyecto.niveles.keys().enumerate() {
+                        if c.id_nivel_activo() == Some(id.as_str()) {
+                            indice_activo = i as u32;
+                        }
+                        ids.push(id.clone());
                     }
-                    ids.push(id.clone());
                 }
-            }
+
+                let mut lineas = Vec::new();
+                let val = c.ultima_validacion();
+                let errores = val.errores().count();
+                let advertencias = val.advertencias().count();
+                if val.problemas.is_empty() {
+                    lineas.push("✓ Sin errores ni advertencias de validación.".to_string());
+                } else {
+                    for p in &val.problemas {
+                        lineas.push(p.formatear());
+                    }
+                }
+                if !c.mensajes_de_consola().is_empty() {
+                    lineas.push("─── Registro del IDE ───".to_string());
+                    for msg in c.mensajes_de_consola().iter().rev().take(8).rev() {
+                        lineas.push(msg.clone());
+                    }
+                }
+
+                let (texto_proy, texto_migas) = if let Some(proyecto) = c.proyecto() {
+                    let nivel_txt = c.id_nivel_activo().unwrap_or("—");
+                    let proy_str = format!(
+                        "{} › {}  ({})",
+                        proyecto.configuracion.titulo, nivel_txt, proyecto.raiz
+                    );
+                    let migas_str = if let Some(nivel) = c.nivel_activo() {
+                        format!(
+                            "{} › {} › {}",
+                            proyecto.configuracion.titulo,
+                            nivel.id,
+                            nivel.ruta_mapa()
+                        )
+                    } else {
+                        format!("{} › mapa.tmj", proyecto.configuracion.titulo)
+                    };
+                    (proy_str, migas_str)
+                } else {
+                    (
+                        "Sin proyecto abierto".to_string(),
+                        "Sin proyecto › mapa.tmj".to_string(),
+                    )
+                };
+
+                (
+                    c.puede_deshacer_mapa(),
+                    c.puede_rehacer_mapa(),
+                    ids,
+                    indice_activo,
+                    lineas,
+                    errores,
+                    advertencias,
+                    texto_proy,
+                    texto_migas,
+                    c.estado_servidor().map(|srv| srv.url_base.clone()),
+                    c.ram_actual_en_mb(),
+                )
+            };
+
+            btn_desh.set_sensitive(puede_desh);
+            btn_reh.set_sensitive(puede_reh);
+
+            *bloq.borrow_mut() = true;
             let refs: Vec<&str> = ids.iter().map(String::as_str).collect();
             combo_ref.set_model(Some(&StringList::new(&refs)));
             if !ids.is_empty() {
@@ -582,45 +752,9 @@ pub fn construir_y_mostrar_ventana(
             *ids_ref.borrow_mut() = ids;
             *bloq.borrow_mut() = false;
 
-            // Consola y diagnóstico.
-            let mut lineas = Vec::new();
-            let val = c.ultima_validacion();
-            let errores = val.errores().count();
-            let advertencias = val.advertencias().count();
-            if val.problemas.is_empty() {
-                lineas.push("✓ Sin errores ni advertencias de validación.".to_string());
-            } else {
-                for p in &val.problemas {
-                    lineas.push(p.formatear());
-                }
-            }
-            if !c.mensajes_de_consola().is_empty() {
-                lineas.push("─── Registro del IDE ───".to_string());
-                for msg in c.mensajes_de_consola().iter().rev().take(8).rev() {
-                    lineas.push(msg.clone());
-                }
-            }
             consola_ref.buffer().set_text(&lineas.join("\n"));
-
-            // Migas de pan y barra de estado.
-            if let Some(proyecto) = c.proyecto() {
-                let nivel_txt = c.id_nivel_activo().unwrap_or("—");
-                lbl_proy.set_text(&format!(
-                    "{} › {}  ({})",
-                    proyecto.configuracion.titulo, nivel_txt, proyecto.raiz
-                ));
-                if let Some(nivel) = c.nivel_activo() {
-                    lbl_migas_ref.set_text(&format!(
-                        "{} › {} › {}",
-                        proyecto.configuracion.titulo,
-                        nivel.id,
-                        nivel.ruta_mapa()
-                    ));
-                }
-            } else {
-                lbl_proy.set_text("Sin proyecto abierto");
-                lbl_migas_ref.set_text("Sin proyecto › mapa.tmj");
-            }
+            lbl_proy.set_text(&texto_proy);
+            lbl_migas_ref.set_text(&texto_migas);
 
             btn_prob.remove_css_class("insignia-ok");
             btn_prob.remove_css_class("insignia-error");
@@ -637,8 +771,8 @@ pub fn construir_y_mostrar_ventana(
             }
 
             lbl_srv.remove_css_class("insignia-ok");
-            if let Some(srv) = c.estado_servidor() {
-                lbl_srv.set_text(&format!("● {}", srv.url_base));
+            if let Some(url) = url_servidor {
+                lbl_srv.set_text(&format!("● {url}"));
                 lbl_srv.add_css_class("insignia-ok");
                 btn_det.set_sensitive(true);
             } else {
@@ -646,9 +780,14 @@ pub fn construir_y_mostrar_ventana(
                 btn_det.set_sensitive(false);
             }
 
-            if let Some(mb) = c.ram_actual_en_mb() {
+            if let Some(mb) = ram_mb {
                 lbl_ram.set_text(&format!("RAM {:.1} MB", mb));
             }
+            let etiqueta_tema = tema_ref.borrow().variante().etiqueta();
+            vb_ref.actualizar_tema_y_ram(etiqueta_tema, ram_mb);
+            vb_ref.refrescar_lista(Rc::clone(&ctrl), Rc::clone(&entrar_ref));
+
+            en_ref.set(false);
         }));
     }
 
@@ -666,7 +805,8 @@ pub fn construir_y_mostrar_ventana(
             }
             let idx = combo.selected() as usize;
             if let Some(id) = ids_ref.borrow().get(idx).cloned() {
-                if ctrl.borrow_mut().seleccionar_nivel(&id).is_ok() {
+                let seleccionado = { ctrl.borrow_mut().seleccionar_nivel(&id).is_ok() };
+                if seleccionado {
                     notificar();
                 }
             }
@@ -674,11 +814,26 @@ pub fn construir_y_mostrar_ventana(
     }
 
     {
+        let stack_ref = stack_raiz.clone();
+        let vb = Rc::clone(&vista_bienvenida);
         let ctrl = Rc::clone(&controlador);
-        let notificar = Rc::clone(&disparar_refresco);
-        let win_ref = ventana.clone();
+        let entrar = Rc::clone(&al_entrar_al_editor);
+        btn_proyectos.connect_clicked(move |_| {
+            vb.refrescar_lista(Rc::clone(&ctrl), Rc::clone(&entrar));
+            vb.mostrar_pagina("recientes");
+            stack_ref.set_visible_child_name("bienvenida");
+        });
+    }
+
+    {
+        let stack_ref = stack_raiz.clone();
+        let vb = Rc::clone(&vista_bienvenida);
+        let ctrl = Rc::clone(&controlador);
+        let entrar = Rc::clone(&al_entrar_al_editor);
         btn_nuevo.connect_clicked(move |_| {
-            mostrar_dialogo_nuevo_proyecto(&win_ref, Rc::clone(&ctrl), Rc::clone(&notificar));
+            vb.refrescar_lista(Rc::clone(&ctrl), Rc::clone(&entrar));
+            vb.mostrar_pagina("nuevo");
+            stack_ref.set_visible_child_name("bienvenida");
         });
     }
 
@@ -686,20 +841,28 @@ pub fn construir_y_mostrar_ventana(
         let ctrl = Rc::clone(&controlador);
         let notificar = Rc::clone(&disparar_refresco);
         let win_ref = ventana.clone();
+        let stack_ref = stack_raiz.clone();
         btn_abrir.connect_clicked(move |_| {
             let dialogo = FileDialog::builder()
                 .title("Abrir carpeta de proyecto o ejemplo de escenario-engine")
                 .build();
             let ctrl_clon = Rc::clone(&ctrl);
             let notif_clon = Rc::clone(&notificar);
+            let stack_clon = stack_ref.clone();
             dialogo.select_folder(Some(&win_ref), None::<&gio::Cancellable>, move |res| {
                 if let Ok(archivo) = res {
                     if let Some(ruta) = archivo.path() {
                         let ruta_str = ruta.to_string_lossy().into_owned();
-                        if let Err(err) = ctrl_clon.borrow_mut().abrir_proyecto(&ruta_str) {
-                            ctrl_clon
-                                .borrow_mut()
-                                .registrar_mensaje(format!("Error al abrir proyecto: {err}"));
+                        let res_abrir = { ctrl_clon.borrow_mut().abrir_proyecto(&ruta_str) };
+                        match res_abrir {
+                            Ok(()) => {
+                                stack_clon.set_visible_child_name("editor");
+                            }
+                            Err(err) => {
+                                ctrl_clon
+                                    .borrow_mut()
+                                    .registrar_mensaje(format!("Error al abrir proyecto: {err}"));
+                            }
                         }
                         notif_clon();
                     }
@@ -712,7 +875,8 @@ pub fn construir_y_mostrar_ventana(
         let ctrl = Rc::clone(&controlador);
         let notificar = Rc::clone(&disparar_refresco);
         btn_guardar.connect_clicked(move |_| {
-            if let Err(err) = ctrl.borrow_mut().guardar_todo() {
+            let res = { ctrl.borrow_mut().guardar_todo() };
+            if let Err(err) = res {
                 ctrl.borrow_mut()
                     .registrar_mensaje(format!("Error al guardar: {err}"));
             }
@@ -733,7 +897,8 @@ pub fn construir_y_mostrar_ventana(
         let ctrl = Rc::clone(&controlador);
         let notificar = Rc::clone(&disparar_refresco);
         btn_deshacer.connect_clicked(move |_| {
-            if ctrl.borrow_mut().deshacer_mapa() {
+            let hecho = { ctrl.borrow_mut().deshacer_mapa() };
+            if hecho {
                 notificar();
             }
         });
@@ -742,7 +907,8 @@ pub fn construir_y_mostrar_ventana(
         let ctrl = Rc::clone(&controlador);
         let notificar = Rc::clone(&disparar_refresco);
         btn_rehacer.connect_clicked(move |_| {
-            if ctrl.borrow_mut().rehacer_mapa() {
+            let hecho = { ctrl.borrow_mut().rehacer_mapa() };
+            if hecho {
                 notificar();
             }
         });
@@ -751,12 +917,14 @@ pub fn construir_y_mostrar_ventana(
         let ctrl = Rc::clone(&controlador);
         let notificar = Rc::clone(&disparar_refresco);
         btn_validar.connect_clicked(move |_| {
-            let res = ctrl.borrow_mut().validar_nivel_activo();
-            ctrl.borrow_mut().registrar_mensaje(format!(
-                "Validación terminada: {} error(es), {} advertencia(s).",
-                res.errores().count(),
-                res.advertencias().count()
-            ));
+            let res = { ctrl.borrow_mut().validar_nivel_activo() };
+            {
+                ctrl.borrow_mut().registrar_mensaje(format!(
+                    "Validación terminada: {} error(es), {} advertencia(s).",
+                    res.errores().count(),
+                    res.advertencias().count()
+                ));
+            }
             notificar();
         });
     }
@@ -764,7 +932,8 @@ pub fn construir_y_mostrar_ventana(
         let ctrl = Rc::clone(&controlador);
         let notificar = Rc::clone(&disparar_refresco);
         btn_probar.connect_clicked(move |_| {
-            if let Err(err) = ctrl.borrow_mut().ejecutar_prueba(false) {
+            let res = { ctrl.borrow_mut().ejecutar_prueba(false) };
+            if let Err(err) = res {
                 ctrl.borrow_mut()
                     .registrar_mensaje(format!("Error al iniciar prueba: {err}"));
             }
@@ -775,7 +944,8 @@ pub fn construir_y_mostrar_ventana(
         let ctrl = Rc::clone(&controlador);
         let notificar = Rc::clone(&disparar_refresco);
         btn_depurar.connect_clicked(move |_| {
-            if let Err(err) = ctrl.borrow_mut().ejecutar_prueba(true) {
+            let res = { ctrl.borrow_mut().ejecutar_prueba(true) };
+            if let Err(err) = res {
                 ctrl.borrow_mut()
                     .registrar_mensaje(format!("Error al iniciar modo depuración: {err}"));
             }
@@ -786,7 +956,7 @@ pub fn construir_y_mostrar_ventana(
         let ctrl = Rc::clone(&controlador);
         let notificar = Rc::clone(&disparar_refresco);
         btn_detener.connect_clicked(move |_| {
-            let _ = ctrl.borrow_mut().detener_prueba();
+            let _ = { ctrl.borrow_mut().detener_prueba() };
             notificar();
         });
     }
@@ -805,18 +975,20 @@ pub fn construir_y_mostrar_ventana(
             let alt_pulsado = modifs.contains(gdk::ModifierType::ALT_MASK);
 
             if ctrl_pulsado && (tecla == gdk::Key::s || tecla == gdk::Key::S) {
-                let _ = ctrl.borrow_mut().guardar_todo();
+                let _ = { ctrl.borrow_mut().guardar_todo() };
                 notificar();
                 return glib::Propagation::Stop;
             }
             if ctrl_pulsado && shift_pulsado && (tecla == gdk::Key::z || tecla == gdk::Key::Z) {
-                if ctrl.borrow_mut().rehacer_mapa() {
+                let hecho = { ctrl.borrow_mut().rehacer_mapa() };
+                if hecho {
                     notificar();
                 }
                 return glib::Propagation::Stop;
             }
             if ctrl_pulsado && tecla == gdk::Key::z {
-                if ctrl.borrow_mut().deshacer_mapa() {
+                let hecho = { ctrl.borrow_mut().deshacer_mapa() };
+                if hecho {
                     notificar();
                 }
                 return glib::Propagation::Stop;
@@ -853,7 +1025,7 @@ pub fn construir_y_mostrar_ventana(
                 }
             }
             if tecla == gdk::Key::F5 {
-                let _ = ctrl.borrow_mut().ejecutar_prueba(false);
+                let _ = { ctrl.borrow_mut().ejecutar_prueba(false) };
                 notificar();
                 return glib::Propagation::Stop;
             }
@@ -866,15 +1038,26 @@ pub fn construir_y_mostrar_ventana(
     {
         let ctrl = Rc::clone(&controlador);
         let lbl_ram = lbl_estado_ram.clone();
+        let tema_ref = Rc::clone(&gestor_tema);
+        let vb = Rc::clone(&vista_bienvenida);
         glib::timeout_add_seconds_local(3, move || {
-            if let Some(mb) = ctrl.borrow().ram_actual_en_mb() {
-                lbl_ram.set_text(&format!("RAM {:.1} MB", mb));
+            let mb = { ctrl.borrow().ram_actual_en_mb() };
+            if let Some(valor) = mb {
+                lbl_ram.set_text(&format!("RAM {:.1} MB", valor));
             }
+            let etiqueta_tema = tema_ref.borrow().variante().etiqueta();
+            vb.actualizar_tema_y_ram(etiqueta_tema, mb);
             glib::ControlFlow::Continue
         });
     }
 
-    ventana.set_child(Some(&raiz));
+    let hay_proyecto_inicial = { controlador.borrow().proyecto().is_some() };
+    stack_raiz.set_visible_child_name(if hay_proyecto_inicial {
+        "editor"
+    } else {
+        "bienvenida"
+    });
+    ventana.set_child(Some(&stack_raiz));
     disparar_refresco();
     ventana.present();
 }
@@ -974,73 +1157,6 @@ fn agregar_toggle_capa<F>(
     contenedor.append(&check);
 }
 
-fn mostrar_dialogo_nuevo_proyecto(
-    padre: &ApplicationWindow,
-    controlador: Rc<RefCell<ControladorDelIde>>,
-    al_cambiar: Rc<dyn Fn()>,
-) {
-    let dialogo = Window::builder()
-        .title("Crear proyecto nuevo")
-        .transient_for(padre)
-        .modal(true)
-        .default_width(440)
-        .build();
-
-    let caja = GtkBox::new(Orientation::Vertical, 8);
-    caja.set_margin_top(14);
-    caja.set_margin_bottom(14);
-    caja.set_margin_start(14);
-    caja.set_margin_end(14);
-
-    let entrada_carpeta = Entry::new();
-    entrada_carpeta.set_text("./mi-aventura-pardalis");
-    let entrada_titulo = Entry::new();
-    entrada_titulo.set_text("Mi aventura en Pardalis");
-    let entrada_nivel = Entry::new();
-    entrada_nivel.set_text("barrio");
-    let entrada_motor = Entry::new();
-    entrada_motor.set_placeholder_text(Some("Ruta local opcional a escenario-engine"));
-
-    caja.append(&Label::new(Some("Carpeta destino:")));
-    caja.append(&entrada_carpeta);
-    caja.append(&Label::new(Some("Título del proyecto:")));
-    caja.append(&entrada_titulo);
-    caja.append(&Label::new(Some("ID del primer nivel:")));
-    caja.append(&entrada_nivel);
-    caja.append(&Label::new(Some("Ruta local de escenario-engine (opcional):")));
-    caja.append(&entrada_motor);
-
-    let btn_crear = Button::with_label("Crear proyecto");
-    btn_crear.add_css_class("accion-ejecutar");
-    caja.append(&btn_crear);
-
-    let dlg_ref = dialogo.clone();
-    btn_crear.connect_clicked(move |_| {
-        let carpeta = entrada_carpeta.text().trim().to_string();
-        let titulo = entrada_titulo.text().trim().to_string();
-        let nivel = entrada_nivel.text().trim().to_string();
-        let motor_txt = entrada_motor.text().trim().to_string();
-        let motor = if motor_txt.is_empty() {
-            None
-        } else {
-            Some(motor_txt)
-        };
-        if let Err(err) = controlador
-            .borrow_mut()
-            .crear_proyecto_nuevo(&carpeta, &titulo, &nivel, motor)
-        {
-            controlador
-                .borrow_mut()
-                .registrar_mensaje(format!("Error al crear proyecto: {err}"));
-        }
-        al_cambiar();
-        dlg_ref.close();
-    });
-
-    dialogo.set_child(Some(&caja));
-    dialogo.present();
-}
-
 fn mostrar_dialogo_nuevo_nivel(
     padre: &ApplicationWindow,
     controlador: Rc<RefCell<ControladorDelIde>>,
@@ -1078,7 +1194,8 @@ fn mostrar_dialogo_nuevo_nivel(
         let id = entrada_id.text().trim().to_string();
         let titulo = entrada_titulo.text().trim().to_string();
         if !id.is_empty() {
-            if let Err(err) = controlador.borrow_mut().crear_nivel(&id, &titulo) {
+            let res = { controlador.borrow_mut().crear_nivel(&id, &titulo) };
+            if let Err(err) = res {
                 controlador
                     .borrow_mut()
                     .registrar_mensaje(format!("Error al crear nivel: {err}"));

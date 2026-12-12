@@ -185,7 +185,6 @@ impl VistaDeContenido {
                     }
                     c.validar_nivel_activo();
                 }
-                v.refrescar(&ctrl.borrow());
                 notificar();
             });
         }
@@ -204,13 +203,13 @@ impl VistaDeContenido {
                     Idioma::En
                 };
                 let tono = Some(p_tono.value());
-                let res = ctrl
-                    .borrow_mut()
-                    .agregar_o_actualizar_personaje(&id, idioma, &sprite, tono, None);
+                let res = {
+                    ctrl.borrow_mut()
+                        .agregar_o_actualizar_personaje(&id, idioma, &sprite, tono, None)
+                };
                 match res {
                     Ok(()) => {
                         v.etiqueta_estado.set_text("Personaje guardado.");
-                        v.refrescar(&ctrl.borrow());
                         notificar();
                     }
                     Err(err) => v.etiqueta_estado.set_text(&format!("Error: {err}")),
@@ -230,13 +229,13 @@ impl VistaDeContenido {
                     altura_en_metros: Some(pl_altura.value()),
                     giro_en_grados: Some(pl_giro.value()),
                 };
-                let res = ctrl
-                    .borrow_mut()
-                    .agregar_o_actualizar_plano(&pl_nombre.text(), plano);
+                let res = {
+                    ctrl.borrow_mut()
+                        .agregar_o_actualizar_plano(&pl_nombre.text(), plano)
+                };
                 match res {
                     Ok(()) => {
                         v.etiqueta_estado.set_text("Plano de cámara guardado.");
-                        v.refrescar(&ctrl.borrow());
                         notificar();
                     }
                     Err(err) => v.etiqueta_estado.set_text(&format!("Error: {err}")),
@@ -252,10 +251,10 @@ impl VistaDeContenido {
             boton_aplicar_json.connect_clicked(move |_| {
                 let buf = v.vista_json.buffer();
                 let texto = buf.text(&buf.start_iter(), &buf.end_iter(), false);
-                match ctrl.borrow_mut().aplicar_contenido_desde_json(&texto) {
+                let res = { ctrl.borrow_mut().aplicar_contenido_desde_json(&texto) };
+                match res {
                     Ok(()) => {
                         v.etiqueta_estado.set_text("JSON aplicado y validado.");
-                        v.refrescar(&ctrl.borrow());
                         notificar();
                     }
                     Err(err) => v.etiqueta_estado.set_text(&format!("Error JSON: {err}")),
@@ -266,7 +265,10 @@ impl VistaDeContenido {
             let ctrl = Rc::clone(&controlador);
             let v = Rc::clone(&vista);
             boton_recargar_json.connect_clicked(move |_| {
-                v.refrescar(&ctrl.borrow());
+                {
+                    let c = ctrl.borrow();
+                    v.refrescar(&c);
+                }
                 v.etiqueta_estado.set_text("JSON recargado desde el modelo.");
             });
         }
