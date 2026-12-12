@@ -1,0 +1,89 @@
+# escenario-editor-prototipo
+
+IDE visual liviano escrito en **Rust + GTK4** con **arquitectura hexagonal** para diseñar,
+configurar, probar y empaquetar niveles y minijuegos de [`escenario-engine`](https://github.com/PardalisEdu/escenario-engine) (Pardalis 3.0).
+
+## Qué incluye este prototipo
+
+- **Editor visual de mapas (arrastrar y soltar):**
+  - Paleta arrastrable de piezas (`parado`, `plano`, `colgado`, `npc`, `inicioJugador`, `punto`, `zona`, `salida`, `telon`, `piso`).
+  - Lienzo 2D vectorial en Cairo con zoom, paneo, ajuste a cuadrícula, arrastre para mover, agarradera para redimensionar y deshacer/rehacer acotado.
+  - Inspector de propiedades dinámico y control de visibilidad por capa.
+- **Editor de contenido y configuración (`contenido.json`):**
+  - Formularios rápidos para metadatos, jugador, acompañante, fondo, personajes y planos de cámara.
+  - Editor JSON completo sincronizado y validado en tiempo real.
+- **Editor básico de minijuegos:**
+  - Plantillas listas que respetan los principios de Pardalis (*nunca castigar*, *nada requiere leer*, limpieza con `senal` y reloj `enCadaCuadro`).
+  - Snippets de la API (`audio.decir`, `assets.animar`, `enCadaCuadro`) y revisión estática de contrato.
+- **Probar el juego en vivo y depuración:**
+  - Servidor HTTP/1.1 ultraliviano en Rust puro (`std::net::TcpListener`, sin Tokio ni Chromium embebido).
+  - Botones **▶ Probar** y **🐞 Depurar** (`?nivel=...&depurar` para encuadrar planos con la cámara libre `C`).
+- **Assets y empaquetado para publicar:**
+  - Generador nativo en Rust de `assets.json` (lee medidas SVG, agrupa animaciones numeradas, aplica `assets.config.json` y rechaza `.png`/`.webp`).
+  - Validador completo de niveles sin navegador.
+  - Empaquetador de publicación web (`index.html`, `juego.ts`, `package.json`, `servidor.ts`, niveles, assets y bundle estático opcional con Bun).
+
+## Diseño para bajo consumo de RAM
+
+- **GTK4 nativo** en lugar de Electron o WebView embebido (el juego se prueba en el navegador del sistema a través de un servidor HTTP local de pocos KB).
+- **Sin runtimes asíncronos pesados** (solo `std::net` y `std::thread`).
+- **Dibujo vectorial directo en Cairo** bajo demanda (`queue_draw()`), sin bitmaps descomprimidos permanentes.
+- **Historial de deshacer/rehacer acotado** (máximo 40 pasos) y consola acotada (200 líneas).
+- Indicador de **RAM actual (MB)** visible en la barra de estado.
+
+## Arquitectura hexagonal
+
+```text
+src/
+├── dominio/          Reglas puras (mapa, contenido, assets, minijuegos, validación, historial).
+│                     Cero dependencias externas (sin GTK, serde, std::fs, std::net ni std::process).
+├── puertos/          Contratos (traits): RepositorioDeArchivos, FormatoDeArchivos,
+│                     ServidorDePrueba, EjecutorDeComandos, LanzadorDeNavegador, MonitorDeMemoria.
+├── aplicacion/       Casos de uso completos (ControladorDelIde, empaquetar, host_web).
+│                     Solo importa dominio/ y puertos/.
+├── adaptadores/
+│   ├── formato/      Lectura/escritura de .tmj y JSON (único lugar con serde/serde_json).
+│   ├── archivos/     Sistema de archivos real (std::fs).
+│   ├── servidor_web/ Servidor HTTP/1.1 liviano en Rust puro.
+│   ├── sistema/      Comandos externos, navegador multiplataforma y monitor de RAM.
+│   ├── memoria/      Adaptadores falsos en memoria para pruebas sin GUI ni disco.
+│   └── gtk/          Interfaz visual GTK4 (opcional bajo el feature `gui`).
+└── main.rs           Raíz de composición (modo GUI GTK4 + modo CLI sin pantalla).
+```
+
+Las reglas de dependencia se verifican automáticamente en `tests/arquitectura.rs`.
+
+## Probar sin cargar la interfaz gráfica
+
+Todo el núcleo del IDE (crear proyectos, arrastrar piezas, deshacer, validar, crear minijuegos, iniciar servidor y empaquetar) se prueba en milisegundos **sin GTK ni entorno gráfico**:
+
+```bash
+cargo test --no-default-features
+```
+
+Con GTK4 instalado (todas las pruebas y compilación completa):
+
+```bash
+cargo test
+cargo run --release
+```
+
+### Modo CLI sin ventana
+
+```bash
+cargo run --no-default-features -- nuevo ./mi-juego "Mi Aventura" barrio
+cargo run --no-default-features -- validar ./mi-juego
+cargo run --no-default-features -- empaquetar ./mi-juego ./publicacion
+```
+
+También puedes abrir directamente los niveles de ejemplo de `escenario-engine`:
+
+```bash
+cargo run -- ../PardalisEdu/escenario-engine/ejemplo
+```
+
+## Requisitos de GTK4 por plataforma
+
+- **Linux (Ubuntu / Debian):** `sudo apt-get install libgtk-4-dev pkg-config`
+- **macOS (Homebrew):** `brew install gtk4 pkg-config`
+- **Windows (MSYS2 UCRT64):** `pacman -S mingw-w64-ucrt-x86_64-gtk4 mingw-w64-ucrt-x86_64-pkgconf`
